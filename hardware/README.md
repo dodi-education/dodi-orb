@@ -16,7 +16,7 @@ the enclosure generators in [`case/`](case/).
 | 1 | Single-board computer | Raspberry Pi 4 Model B, **8 GB**, Rev 1.5 | Runs DODI |
 | 2 | Audio HAT | Seeed Studio **ReSpeaker 2-Mics Pi HAT** (v1.x, WM8960 codec) | 2 mics + speaker amplifier |
 | 3 | Display | Waveshare **3.4" DSI Round Touch Display (C)**, 800×800 | Avatar, clock, settings UI, all user input |
-| 4 | Speaker | Small full-range driver, 31 mm cone, 44 mm diagonal incl. mounting ears | Voice and alarm playback |
+| 4 | Speaker | "QUARKZMAN 4 Pack 3W 8Ohm Mini Speaker with JST-PH2.0 Interface" (one of the four is used): small full-range driver, 3 W / 8 Ω, 31 mm cone, 44 mm diagonal incl. mounting ears | Voice and alarm playback |
 | 5 | Storage | microSD, 256 GB class (238.4 GB usable) | OS + app |
 | 6 | Enclosure | 3D-printed mesh sphere (see [§9](#9-enclosure)) inside a plush cover | Housing |
 | 7 | Power supply | USB-C into the Pi 4 | See [§8](#8-power-and-thermal) |
@@ -119,12 +119,13 @@ capture resolves the device by name.
 
 | Property | Value |
 |----------|-------|
+| Model | "QUARKZMAN 4 Pack 3W 8Ohm Mini Speaker with JST-PH2.0 Interface"; the build uses one speaker of the pack |
 | Type | Boxed (sealed-back) full-range module, 31 × 28 × 15 mm body |
 | Front | Cone on the 31 × 28 mm face; ears on two diagonal corners |
 | Frame | 44 mm diagonal incl. mounting ears, 2 diagonal screw holes ~38 mm apart |
 | Mounting | 2× M2.5 screws through the ears (flush with the box back) into case posts: inside top (v1) or upper back (v2) |
-| Connection | 2-wire lead (16 cm) to the HAT's JST 2.0 `SPEAKER` port |
-| Impedance / power | Not documented; the WM8960 amp is rated 1 W/channel into 8 Ω |
+| Connection | 2-wire lead (16 cm) with a JST-PH 2.0 plug into the HAT's JST 2.0 `SPEAKER` port |
+| Impedance / power | 8 Ω, 3 W (per the product listing); the WM8960 amp is rated 1 W/channel into 8 Ω |
 
 ---
 

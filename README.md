@@ -38,7 +38,9 @@ the microphone **off by default** for privacy.
   - *(The HAT's APA102 LEDs and user button are not used by DODI — all
     interaction is via the touchscreen.)*
 - **Waveshare 3.4" DSI Round Touch Display** (800×800, capacitive multi-touch)
-- **Speaker** (connected via JST 2.0 to the ReSpeaker HAT)
+- **Speaker**: 3 W / 8 Ω mini speaker with a JST-PH 2.0 plug, connected to the
+  ReSpeaker HAT's speaker port. The reference build uses one speaker from the
+  "QUARKZMAN 4 Pack 3W 8Ohm Mini Speaker with JST-PH2.0 Interface".
 
 ## Software Requirements
 
