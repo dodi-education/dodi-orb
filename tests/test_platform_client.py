@@ -8,6 +8,7 @@ import pytest
 from fake_platform import FakePlatform, wait_for
 from platform_client import Kid, PlatformClient, PlatformError, State, Voice
 from platform_client import encryption as enc
+from platform_client.memory import parse_answer
 from platform_client.storage import Storage
 
 NOW = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -262,6 +263,14 @@ def test_works_finished_days_into_the_memory(bot, platform):
     assert sync["discards"] == []
     dossier = platform.vault.open(sync["memoryDossierEnc"])
     assert dossier == f"## Interests\n- Loves steam trains a lot [source:{source['id']}]"
+
+
+def test_reads_only_real_updates():
+    dossier = "Wrote ```print(1)``` today"
+    assert parse_answer(json.dumps({"dossier": dossier}))["dossier"] == dossier
+    assert parse_answer('```json\n{"dossier": "x"}\n```')["dossier"] == "x"
+    for text in ("Sorry, no.", '{"dossier": "cut o', "## About", "", "[]", "null", "{}", '{"error": "x"}'):
+        assert parse_answer(text) is None
 
 
 def test_a_day_with_only_a_greeting_needs_no_model(bot, platform):

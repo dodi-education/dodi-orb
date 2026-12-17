@@ -47,11 +47,15 @@ class _OpenDay(NamedTuple):
 
 def parse_answer(text: str) -> Optional[dict]:
     """The model's JSON; ``None`` if it is anything else (a refusal, half an answer)."""
+    # The dossier may contain fences itself, so plain JSON comes first.
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    try:
-        answer = json.loads((fenced[1] if fenced else text).strip())
-    except ValueError:
-        return None
+    answer = None
+    for candidate in (text, fenced[1] if fenced else ""):
+        try:
+            answer = json.loads(candidate)
+            break
+        except ValueError:
+            continue
     if not isinstance(answer, dict) or not answer.keys() & {"dossier", "creates", "reinforces", "discards"}:
         return None
     dossier = answer.get("dossier")
