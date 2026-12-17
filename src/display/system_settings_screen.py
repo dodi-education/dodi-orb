@@ -24,6 +24,7 @@ import time
 import pygame
 
 from . import icons, theme, widgets
+from .family_sheet import FamilySheet
 from network import geocode as geocode_mod
 from network import wifi as wifi_mod
 
@@ -91,7 +92,7 @@ class SystemSettingsScreen:
     def __init__(self, avatar):
         self._avatar = avatar
         self.section = "general"      # 'general' | 'internet' | 'power' | 'night'
-        self.sub = None               # None | 'wifi' | 'location' | 'schedule'
+        self.sub = None               # None | 'wifi' | 'location' | 'schedule' | 'family'
         self.theme_name = "day"
         self._bg = None
         self._rects: dict = {}
@@ -111,7 +112,8 @@ class SystemSettingsScreen:
         self._kb_shift = False
         self._loc_query = ""
         self._wifi_status = None       # last-known connected SSID (nav-row status)
-        self._confirm = None           # None | 'restart' | 'shutdown' (power confirm dialog)
+        self._confirm = None           # None | 'restart' | 'shutdown' | 'disconnect' (confirm dialog)
+        self._family = FamilySheet(self)
 
     # ---------------------------------------------------------------- state
 
@@ -163,13 +165,15 @@ class SystemSettingsScreen:
         if save:
             self._save()
 
-    def open(self, section: str = "general", sub: str | None = None) -> None:
+    def open(self, section: str = "general", sub: str | None = None, notice: str | None = None) -> None:
         """(Re)initialise when the overlay is opened.
 
         ``section``/``sub`` let a caller land directly on a target — the info
         screen's weather hints open this at ``("internet", "location")`` (no
         location) or ``("internet", None)`` (offline). Defaults reproduce the
-        plain swipe-up entry, so existing callers are unaffected.
+        plain swipe-up entry, so existing callers are unaffected. A double-tap on
+        a bot without a family opens ``("general", "family")``; ``notice`` tells
+        there why talking did not work.
         """
         valid = {sid for sid, _, _ in SECTIONS}
         self.section = section if section in valid else "general"
@@ -193,6 +197,9 @@ class SystemSettingsScreen:
             self.sub = "wifi"
             self._wifi.reset_connect()
             self._wifi.start_scan()
+        elif sub == "family":
+            self.sub = "family"
+            self._family.open(notice)
 
     # --------------------------------------------------------- event input
 
@@ -223,6 +230,9 @@ class SystemSettingsScreen:
                     self._confirm = None
                 elif self._hit("confirm_go", xy):
                     action, self._confirm = self._confirm, None
+                    if action == "disconnect":
+                        self._family.disconnect()
+                        return
                     import system_control
                     if action == "restart":
                         system_control.reboot()
@@ -282,6 +292,11 @@ class SystemSettingsScreen:
     # ------- per-section tap handlers (switches, steppers, nav rows) -------
 
     def _event_general(self, xy) -> None:
+        if self._hit("nav_family", xy):
+            self.sub = "family"
+            self._kb_shift = False
+            self._family.open()
+            return
         if self._hit("switch_ascending", xy):
             cur = bool(self._get(("alarm", "ascending_volume", "active"), False))
             self._set(("alarm", "ascending_volume", "active"), not cur)
@@ -372,19 +387,23 @@ class SystemSettingsScreen:
             self._draw_wifi(screen, th)
         elif self.sub == "location":
             self._draw_location(screen, th)
+        elif self.sub == "family":
+            self._family.draw(screen, th)
 
         if self._confirm is not None:
             self._draw_confirm(screen, th)
 
     def _draw_confirm(self, screen, th) -> None:
-        """Centered Restart/Shut-down confirmation dialog (from the design)."""
+        """Centered confirmation dialog (from the design)."""
         widgets.scrim(screen)
-        is_shut = self._confirm == "shutdown"
-        color = DANGER if is_shut else theme.ACCENT
-        icon = "power" if is_shut else "refresh"
-        title = "Shut down Dodi?" if is_shut else "Restart Dodi?"
-        sub = ("Dodi will power off and stop all alarms." if is_shut
-               else "Dodi will reboot in a few seconds.")
+        icon, color, title, sub, go_label = {
+            "shutdown": ("power", DANGER, "Shut down Dodi?",
+                         "Dodi will power off and stop all alarms.", "Shut down"),
+            "restart": ("refresh", theme.ACCENT, "Restart Dodi?",
+                        "Dodi will reboot in a few seconds.", "Restart"),
+            "disconnect": ("x", DANGER, "Disconnect Dodi?",
+                           "Dodi forgets your family until you add it again.", "Disconnect"),
+        }[self._confirm]
 
         cw, ch = 440, 300
         card = pygame.Rect(CX - cw // 2, CX - ch // 2, cw, ch)
@@ -405,8 +424,7 @@ class SystemSettingsScreen:
         pygame.draw.rect(screen, th["ring"], cancel, width=2, border_radius=18)
         widgets.text(screen, "Cancel", 18, 800, th["muted"], center=cancel.center)
         pygame.draw.rect(screen, color, go, border_radius=18)
-        widgets.text(screen, "Shut down" if is_shut else "Restart", 18, 800,
-                     (255, 255, 255), center=go.center)
+        widgets.text(screen, go_label, 18, 800, (255, 255, 255), center=go.center)
         self._rects["confirm_cancel"] = cancel
         self._rects["confirm_go"] = go
 
@@ -502,8 +520,12 @@ class SystemSettingsScreen:
 
     def _draw_general(self, screen, th) -> None:
         gap = 14
-        heights = [120, 120, 88]
-        y = self._stack_top(sum(heights) + gap * 2)
+        heights = [78, 120, 120, 88]
+        y = self._stack_top(sum(heights) + gap * 3)
+
+        self._nav_row(screen, th, y, 78, "device-desktop", "dodi app", "Your child's companion",
+                      self._family.status_label(), "nav_family")
+        y += 78 + gap
 
         mv = int(self._get(("audio", "volume"), 0))
         c = self._card(screen, th, y, 120)
@@ -638,6 +660,8 @@ class SystemSettingsScreen:
             self._wifi_event(xy)
         elif self.sub == "location":
             self._location_event(xy)
+        elif self.sub == "family":
+            self._family.handle(xy)
 
     def _sched_spans(self) -> list:
         sched = self._get(("night_mode", "schedule"), {}) or {}

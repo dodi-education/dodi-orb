@@ -44,6 +44,8 @@ class VoiceStreamingProvider(ABC):
         self._is_speaking = False
         self._speaking_ended_at: Optional[float] = None
         self._echo_cooldown_seconds = 0.5
+        # Optional: told who said what, as ("kid" | "dodi", text fragment).
+        self.on_fragment: Optional[Callable[[str, str], None]] = None
 
     @abstractmethod
     async def connect(self, system_prompt: Optional[str] = None) -> None:
@@ -151,6 +153,11 @@ class VoiceStreamingProvider(ABC):
             if time.time() - self._speaking_ended_at < self._echo_cooldown_seconds:
                 return True
         return False
+
+    def _emit_fragment(self, role: str, text: str) -> None:
+        """Pass a piece of the conversation on (for subclass use)."""
+        if text and self.on_fragment is not None:
+            self.on_fragment(role, text)
 
     def _set_speaking(self, speaking: bool) -> None:
         """Update speaking state (for subclass use)."""

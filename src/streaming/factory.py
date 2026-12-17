@@ -26,6 +26,16 @@ API_KEY_ENV_VARS = {
 }
 
 
+def _configured_key(provider_name: str) -> str:
+    """The provider's API key from the environment, ``""`` when none is set.
+
+    A fresh install copies .env.example, whose ``your_..._api_key_here`` values
+    are not keys.
+    """
+    key = os.environ.get(API_KEY_ENV_VARS[provider_name], "").strip()
+    return "" if key.startswith("your_") and key.endswith("_here") else key
+
+
 def create_streaming_provider(
     provider_name: str,
     config: dict,
@@ -60,8 +70,7 @@ def create_streaming_provider(
 
     # Get API key
     if api_key is None:
-        env_var = API_KEY_ENV_VARS.get(provider_name)
-        api_key = os.environ.get(env_var)
+        api_key = _configured_key(provider_name)
 
     if not api_key:
         raise ValueError(
@@ -102,5 +111,4 @@ def is_provider_available(provider_name: str) -> bool:
     if provider_name not in PROVIDERS:
         return False
 
-    env_var = API_KEY_ENV_VARS.get(provider_name)
-    return bool(os.environ.get(env_var))
+    return bool(_configured_key(provider_name))

@@ -27,6 +27,9 @@ the microphone **off by default** for privacy.
   ascending-volume ramp; dismiss with a tap.
 - **On-device settings** — touch menus for volume, Wi-Fi, location, display
   power, and the night/alarm schedules. No keyboard needed.
+- **Part of your family** (optional) — connect DODI to the dodi app with a code.
+  It then knows your child, is the companion you chose, and remembers
+  conversations, all end-to-end encrypted.
 - **Plug'n'play** — installs as a systemd service that auto-starts on boot.
 
 ## Hardware Requirements
@@ -69,7 +72,7 @@ sudo ./scripts/install.sh
 ```
 
 The script will prompt you to:
-1. Select your AI provider (Gemini, OpenAI, Grok, or skip)
+1. Select your AI provider (Gemini, OpenAI, Grok, or none if you use the dodi app)
 2. Enter your API key (hidden input)
 
 **Automated mode** (for scripting or re-installation):
@@ -90,6 +93,7 @@ sudo ./scripts/install.sh --help
 | `--provider` | `-p` | AI provider: `gemini`, `openai`, `grok`, `skip` |
 | `--api-key` | `-k` | API key for the selected provider |
 | `--language` | `-l` | Language code (default: `en-US`) |
+| `--hub-file` | | Install this `dodi-hub` build instead of the released one |
 | `--help` | `-h` | Show help message |
 
 The script will:
@@ -100,6 +104,7 @@ The script will:
 - Configure `.env` with your API key and set the active provider in
   `settings.json`
 - Install and enable the `dodi.service` systemd unit (auto-start on boot)
+- Install `dodi-hub.service`, the link to the dodi app (DODI also works without)
 
 The display (Waveshare DSI round panel) is driven by the `vc4-kms-v3d` +
 `vc4-kms-dsi-waveshare-panel` overlays, which are expected to be present on the
@@ -241,6 +246,25 @@ The provider handles speech recognition, the model, and speech synthesis in one
 streaming session — there are no local STT/TTS models. The active forecast is
 appended to the system prompt so DODI is weather-aware.
 
+## Connecting to the dodi app
+
+In the dodi app, open **Settings > Access > Add device**, choose dodi-bot and
+your child. Double-tap DODI's screen and type the code the app shows (or swipe up
+with two fingers: **General > dodi app**). An API key in `.env` is not needed then:
+conversations run on your dodi AI credit. If it is used up and a key is set, DODI
+uses the key.
+
+DODI can talk to every child you allow in the app; choose one under **General >
+dodi app**. Remove DODI in the app, or with **Disconnect** on its screen: it then
+forgets everything about your family. While it is connected it holds your family's
+key, so treat it like a phone you are signed in on.
+
+The work is done by a separate service, `dodi-hub` (code: `clients/hub` in the
+[dodi-app](https://github.com/dodi-education/dodi-app) repository). Its logs say
+what happened, never what was said: `journalctl -u dodi-hub -f`. For a self-hosted
+dodi, set `DODI_API_URL` (and `DODI_AI_URL=` for none) with
+`sudo systemctl edit dodi-hub`.
+
 ## Personas
 
 Personas are plain-text system prompts in `personas/` that define DODI's name,
@@ -354,12 +378,13 @@ dodi-bot/
 │   ├── display/               # Pygame avatar + info / settings / alarm screens
 │   │   ├── avatar.py  info_screen.py  system_settings_screen.py
 │   │   ├── settings_screen.py  detect.py  icons.py  theme.py  widgets.py
+│   ├── hub/                   # Client for dodi-hub (link to the dodi app)
 │   ├── network/               # weather.py (Open-Meteo), geocode.py, wifi.py (nmcli)
 │   ├── night_mode/            # Scheduled clock/blank display + backlight control
 │   ├── sensors/               # cpu_temp.py (thermal-zone reader for info screen)
 │   └── streaming/             # Live providers
 │       ├── provider_base.py  factory.py
-│       ├── gemini_live.py  openai_realtime.py  grok_realtime.py
+│       ├── gemini_live.py  openai_realtime.py  grok_realtime.py  dodi_ai.py
 ├── tests/                     # Pytest suite (modes, schedules, screens, parsers)
 ├── venv/                      # Python virtual environment (gitignored)
 ├── .env                       # API keys (not in git)

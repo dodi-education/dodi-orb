@@ -162,6 +162,8 @@ class AvatarDisplay:
         # the AI system prompt read one forecast cache); None -> info screen makes
         # its own.
         self._weather_controller = None
+        # Optional connection to dodi-hub (bound by main()); read by the settings.
+        self.hub = None
 
     @property
     def mode(self) -> DisplayMode:
@@ -294,14 +296,15 @@ class AvatarDisplay:
             self._system_settings_screen.open()
         self.open_system_settings()
 
-    def open_system_settings_at(self, section: str, sub: str | None = None) -> None:
+    def open_system_settings_at(self, section: str, sub: str | None = None,
+                                notice: str | None = None) -> None:
         """Open the system settings overlay landed on a target section/sub-sheet.
 
         Used by the info screen's weather hints (Location sheet / Internet section).
         Safe from any thread.
         """
         if self._system_settings_screen is not None:
-            self._system_settings_screen.open(section=section, sub=sub)
+            self._system_settings_screen.open(section=section, sub=sub, notice=notice)
         self.open_system_settings()
 
     def _enter_info(self) -> None:

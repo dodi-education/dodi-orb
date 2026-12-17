@@ -267,6 +267,14 @@ class OpenAIRealtimeProvider(VoiceStreamingProvider):
             # Transcript chunk received
             text = msg.get("delta", "")
             #logger.info(f"Transcript delta: {text}")
+            self._emit_fragment("dodi", text)
+            if text and self._transcript_callback:
+                self._transcript_callback(text)
+
+        elif msg_type == "conversation.item.input_audio_transcription.completed":
+            # What the kid said, as text
+            text = msg.get("transcript", "")
+            self._emit_fragment("kid", text)
             if text and self._transcript_callback:
                 self._transcript_callback(text)
 

@@ -247,11 +247,15 @@ class GeminiLiveProvider(VoiceStreamingProvider):
                 # Input (user) / output (AI) transcriptions: surface as activity
                 # signals + debug text. Routed through the same transcript callback.
                 in_tx = getattr(server_content, 'input_transcription', None)
-                if in_tx and in_tx.text and self._transcript_callback:
-                    self._transcript_callback(in_tx.text)
+                if in_tx and in_tx.text:
+                    self._emit_fragment("kid", in_tx.text)
+                    if self._transcript_callback:
+                        self._transcript_callback(in_tx.text)
                 out_tx = getattr(server_content, 'output_transcription', None)
-                if out_tx and out_tx.text and self._transcript_callback:
-                    self._transcript_callback(out_tx.text)
+                if out_tx and out_tx.text:
+                    self._emit_fragment("dodi", out_tx.text)
+                    if self._transcript_callback:
+                        self._transcript_callback(out_tx.text)
 
                 # User barge-in: the model's in-progress audio was interrupted.
                 if getattr(server_content, 'interrupted', None):
