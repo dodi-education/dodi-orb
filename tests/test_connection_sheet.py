@@ -4,36 +4,34 @@ import pygame
 import pytest
 
 from display.system_settings_screen import SystemSettingsScreen
-from display.family_sheet import format_code
-from hub import HubError
+from display.connection_sheet import format_code
+from platform_client import Kid, PlatformError, State
 
-UNPAIRED = {"status": "unpaired", "error": None, "kids": [], "activeKidId": None}
-PAIRED = {
-    "status": "paired",
-    "error": None,
-    "kids": [{"id": "1", "name": "Mia"}, {"id": "2", "name": "Ben"}],
-    "activeKidId": "1",
-}
+UNPAIRED = State()
+PAIRED = State("paired", kids=(Kid("1", "Mia"), Kid("2", "Ben")), active_kid_id="1")
 
 
-class FakeHub:
+class FakePlatform:
     def __init__(self, state):
         self.state, self.calls, self.fails = state, [], None
 
-    def snapshot(self):
-        return dict(self.state)
+    def pair(self, code):
+        self.calls.append(("pair", code))
 
-    def request(self, method, params=None):
-        self.calls.append((method, params))
+    def select_kid(self, kid_id):
+        self.calls.append(("select_kid", kid_id))
+
+    def unpair(self):
+        self.calls.append(("unpair", None))
         if self.fails:
-            raise HubError(self.fails)
+            raise PlatformError(self.fails)
 
 
 class FakeAvatar:
     _settings = {}
 
-    def __init__(self, hub):
-        self.hub = hub
+    def __init__(self, platform):
+        self.platform = platform
 
     def theme_name(self):
         return "day"
@@ -45,13 +43,13 @@ def ui():
     surface = pygame.Surface((800, 800))
 
     def make(state, notice=None):
-        hub = FakeHub(state)
-        screen = SystemSettingsScreen(FakeAvatar(hub))
+        platform = FakePlatform(state)
+        screen = SystemSettingsScreen(FakeAvatar(platform))
         screen._wifi.start_scan = lambda **_: None
-        screen.open("general", "family", notice)
+        screen.open("general", "connection", notice)
         screen.draw(surface)
         screen.surface = surface
-        return screen, hub
+        return screen, platform
 
     return make
 
@@ -69,22 +67,22 @@ def type_code(screen, text):
 
 def settle(screen):
     for _ in range(100):
-        if not screen._family._busy:
+        if not screen._connection._busy:
             break
         time.sleep(0.01)
     screen.draw(screen.surface)
 
 
 def test_typing_a_code_connects(ui):
-    screen, hub = ui(UNPAIRED)
+    screen, platform = ui(UNPAIRED)
     type_code(screen, "kphx4821abc")
     tap(screen, "kb_action")
-    assert hub.calls == []  # one character is missing
+    assert platform.calls == []  # one character is missing
     type_code(screen, "l0io")  # letters no code contains
     type_code(screen, "dzz")
     tap(screen, "kb_action")
     settle(screen)
-    assert hub.calls == [("pair", {"code": "KPHX4821ABCD"})]
+    assert platform.calls == [("pair", "KPHX4821ABCD")]
 
 
 def test_shows_the_code_in_groups():
@@ -92,26 +90,33 @@ def test_shows_the_code_in_groups():
 
 
 def test_choosing_a_kid_and_disconnecting_after_a_question(ui):
-    screen, hub = ui(PAIRED)
+    screen, platform = ui(PAIRED)
     tap(screen, screen._rects["_kid_rows"][1][0])
     settle(screen)
-    tap(screen, "family_disconnect")
+    tap(screen, "disconnect")
     tap(screen, "confirm_cancel")
-    assert hub.calls == [("select_kid", {"kidId": "2"})]
-    tap(screen, "family_disconnect")
+    assert platform.calls == [("select_kid", "2")]
+    tap(screen, "disconnect")
     tap(screen, "confirm_go")
     settle(screen)
-    assert hub.calls[-1] == ("unpair", None)
+    assert platform.calls[-1] == ("unpair", None)
+
+
+def test_a_disconnect_that_failed_is_shown(ui):
+    screen, platform = ui(PAIRED)
+    platform.fails = "offline"
+    screen._connection.disconnect()
+    settle(screen)
+    assert screen._connection._error == "offline"
 
 
 def test_every_state_can_be_drawn(ui):
     for state in (
         UNPAIRED,
-        {**UNPAIRED, "error": "something new"},
-        {**UNPAIRED, "status": "pairing"},
-        {**UNPAIRED, "status": "unavailable"},
+        UNPAIRED._replace(error="something new"),
+        UNPAIRED._replace(status="pairing"),
         PAIRED,
-        {**PAIRED, "kids": []},
+        PAIRED._replace(kids=()),
     ):
         ui(state)
     ui(PAIRED, notice="insufficient_balance")

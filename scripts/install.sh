@@ -13,7 +13,6 @@
 #   --api-key, -k     API key for the selected provider
 #   --language, -l    Language code (default: en-US)
 #   --skip-models     Skip downloading local AI models
-#   --hub-file        Install this dodi-hub build instead of the released one
 #   --help, -h        Show this help message
 
 set -e  # Exit on error
@@ -40,12 +39,6 @@ LANGUAGE="en-US"
 SKIP_MODELS=false
 NEED_REBOOT=false
 
-# dodi-hub links DODI to a family in the dodi app (see src/hub). Released as an
-# npm package from the dodi-app repository; one file, needs only Node.
-HUB_VERSION="0.1.0"
-HUB_FILE=""
-HUB_DIR="/opt/dodi-hub"
-
 # ============================================
 # Helper Functions
 # ============================================
@@ -61,7 +54,6 @@ show_help() {
     echo "  -k, --api-key KEY         API key for the selected provider"
     echo "  -l, --language LANG       Language code (default: en-US)"
     echo "      --skip-models         Skip downloading local AI models"
-    echo "      --hub-file FILE       Install this dodi-hub build (default: release $HUB_VERSION)"
     echo "  -h, --help                Show this help message"
     echo ""
     echo "Examples:"
@@ -85,10 +77,6 @@ parse_args() {
                 ;;
             -l|--language)
                 LANGUAGE="$2"
-                shift 2
-                ;;
-            --hub-file)
-                HUB_FILE="$2"
                 shift 2
                 ;;
             --skip-models)
@@ -301,7 +289,6 @@ PACKAGES=(
     "libespeak-ng-dev"
     "ffmpeg"
     "libsdl2-ttf-dev"
-    "nodejs"
 )
 
 # Kernel headers (needed for seeed-voicecard driver compilation)
@@ -677,7 +664,9 @@ echo -e "${BLUE}[5/8] Installing Python dependencies...${NC}"
 
 # Check if key packages are already installed to skip slow pip install
 # These are the slowest/most important packages from requirements.txt
-KEY_PACKAGES=("pyaudio" "sounddevice" "google.genai")
+# (the last three are for the connection to the dodi app)
+KEY_PACKAGES=("pyaudio" "sounddevice" "google.genai" "websockets" "nacl.bindings"
+    "cryptography.hazmat.primitives.asymmetric.mldsa")
 PACKAGES_MISSING=false
 
 for pkg in "${KEY_PACKAGES[@]}"; do
@@ -823,75 +812,6 @@ else
 fi
 
 echo -e "${GREEN}[OK]${NC} Auto-start configured"
-echo ""
-
-# dodi-hub: optional, so nothing in here may stop the installation.
-install_hub() {
-    local node_major temp file unit
-    node_major="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')"
-    if [ -z "$node_major" ] || [ "$node_major" -lt 20 ]; then
-        echo -e "  ${YELLOW}[!]${NC} dodi-hub needs Node 20 or newer (found: ${node_major:-none})"
-        return 1
-    fi
-
-    temp="$(mktemp -d)" || return 1
-    file="$HUB_FILE"
-    if [ -z "$file" ]; then
-        if ! wget -q --timeout=60 -O "$temp/hub.tgz" \
-                "https://registry.npmjs.org/@dodi-education/hub/-/hub-$HUB_VERSION.tgz" \
-            || ! tar -xzf "$temp/hub.tgz" -C "$temp" package/dist/dodi-hub.js; then
-            echo -e "  ${YELLOW}[!]${NC} Could not download dodi-hub $HUB_VERSION"
-            rm -rf "$temp"
-            return 1
-        fi
-        file="$temp/package/dist/dodi-hub.js"
-    fi
-    # A broken download must not replace a working one.
-    cp "$file" "$temp/dodi-hub.mjs" && node "$temp/dodi-hub.mjs" --version >/dev/null 2>&1 || {
-        echo -e "  ${YELLOW}[!]${NC} This dodi-hub build does not run here"
-        rm -rf "$temp"
-        return 1
-    }
-    install -D -m 644 "$temp/dodi-hub.mjs" "$HUB_DIR/dodi-hub.mjs" || { rm -rf "$temp"; return 1; }
-    rm -rf "$temp"
-
-    # It holds the family's key: its own private directories, and no access to
-    # anything else.
-    unit="[Unit]
-Description=dodi-hub - links DODI to a family in the dodi app
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=$ACTUAL_USER
-ExecStart=/usr/bin/env node $HUB_DIR/dodi-hub.mjs
-StateDirectory=dodi-hub
-StateDirectoryMode=0700
-RuntimeDirectory=dodi-hub
-RuntimeDirectoryMode=0700
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target"
-    printf '%s\n' "$unit" > /etc/systemd/system/dodi-hub.service || return 1
-    systemctl daemon-reload
-    systemctl enable dodi-hub.service >/dev/null 2>&1
-    systemctl restart dodi-hub.service
-}
-
-echo "  [~] Installing dodi-hub (link to the dodi app)..."
-if install_hub; then
-    echo -e "${GREEN}[OK]${NC} dodi-hub installed"
-else
-    echo -e "${YELLOW}[!]${NC} Continuing without it: DODI works with its own API key"
-fi
 echo ""
 
 # ============================================
@@ -1063,13 +983,6 @@ if systemctl is-enabled --quiet dodi.service 2>/dev/null; then
     print_status "Auto-start service" "ok" "Enabled (starts on boot)"
 else
     print_status "Auto-start service" "warn" "Not enabled"
-fi
-
-# Check the link to the dodi app
-if systemctl is-active --quiet dodi-hub.service 2>/dev/null; then
-    print_status "dodi-hub (dodi app)" "ok" "Running"
-else
-    print_status "dodi-hub (dodi app)" "warn" "Not running (only needed for the dodi app)"
 fi
 
 # ============================================

@@ -93,7 +93,6 @@ sudo ./scripts/install.sh --help
 | `--provider` | `-p` | AI provider: `gemini`, `openai`, `grok`, `skip` |
 | `--api-key` | `-k` | API key for the selected provider |
 | `--language` | `-l` | Language code (default: `en-US`) |
-| `--hub-file` | | Install this `dodi-hub` build instead of the released one |
 | `--help` | `-h` | Show help message |
 
 The script will:
@@ -104,7 +103,6 @@ The script will:
 - Configure `.env` with your API key and set the active provider in
   `settings.json`
 - Install and enable the `dodi.service` systemd unit (auto-start on boot)
-- Install `dodi-hub.service`, the link to the dodi app (DODI also works without)
 
 The display (Waveshare DSI round panel) is driven by the `vc4-kms-v3d` +
 `vc4-kms-dsi-waveshare-panel` overlays, which are expected to be present on the
@@ -259,11 +257,11 @@ dodi app**. Remove DODI in the app, or with **Disconnect** on its screen: it the
 forgets everything about your family. While it is connected it holds your family's
 key, so treat it like a phone you are signed in on.
 
-The work is done by a separate service, `dodi-hub` (code: `clients/hub` in the
-[dodi-app](https://github.com/dodi-education/dodi-app) repository). Its logs say
-what happened, never what was said: `journalctl -u dodi-hub -f`. For a self-hosted
-dodi, set `DODI_API_URL` (and `DODI_AI_URL=` for none) with
-`sudo systemctl edit dodi-hub`.
+The code is in `src/platform_client/`. DODI calls the dodi platform directly and
+does all encryption itself; the key and turns that could not be saved yet are in
+`~/.local/share/dodi-bot`, which only DODI's user can read. The logs say what
+happened, never what was said. For a self-hosted dodi, set `DODI_API_URL` (and
+`DODI_AI_URL=` for none) in `.env`.
 
 ## Personas
 
@@ -378,9 +376,10 @@ dodi-bot/
 │   ├── display/               # Pygame avatar + info / settings / alarm screens
 │   │   ├── avatar.py  info_screen.py  system_settings_screen.py
 │   │   ├── settings_screen.py  detect.py  icons.py  theme.py  widgets.py
-│   ├── hub/                   # Client for dodi-hub (link to the dodi app)
 │   ├── network/               # weather.py (Open-Meteo), geocode.py, wifi.py (nmcli)
 │   ├── night_mode/            # Scheduled clock/blank display + backlight control
+│   ├── platform_client/       # Connection to the dodi app: pairing, encryption,
+│   │                          #   conversations, memory
 │   ├── sensors/               # cpu_temp.py (thermal-zone reader for info screen)
 │   └── streaming/             # Live providers
 │       ├── provider_base.py  factory.py
@@ -401,6 +400,10 @@ use canned data):
 source venv/bin/activate
 pytest
 ```
+
+`tests/vectors/` holds the test data shared with the dodi apps. It is copied from
+`core/protocol/test-vectors/` in the [dodi-app](https://github.com/dodi-education/dodi-app)
+repository, where the protocol is described in `docs/device-protocol.md`.
 
 Run the app manually with debug logging (stop the service first so it doesn't
 hold the display):

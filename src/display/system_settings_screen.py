@@ -24,7 +24,7 @@ import time
 import pygame
 
 from . import icons, theme, widgets
-from .family_sheet import FamilySheet
+from .connection_sheet import ConnectionSheet
 from network import geocode as geocode_mod
 from network import wifi as wifi_mod
 
@@ -92,7 +92,7 @@ class SystemSettingsScreen:
     def __init__(self, avatar):
         self._avatar = avatar
         self.section = "general"      # 'general' | 'internet' | 'power' | 'night'
-        self.sub = None               # None | 'wifi' | 'location' | 'schedule' | 'family'
+        self.sub = None               # None | 'wifi' | 'location' | 'schedule' | 'connection'
         self.theme_name = "day"
         self._bg = None
         self._rects: dict = {}
@@ -113,7 +113,7 @@ class SystemSettingsScreen:
         self._loc_query = ""
         self._wifi_status = None       # last-known connected SSID (nav-row status)
         self._confirm = None           # None | 'restart' | 'shutdown' | 'disconnect' (confirm dialog)
-        self._family = FamilySheet(self)
+        self._connection = ConnectionSheet(self)
 
     # ---------------------------------------------------------------- state
 
@@ -172,7 +172,7 @@ class SystemSettingsScreen:
         screen's weather hints open this at ``("internet", "location")`` (no
         location) or ``("internet", None)`` (offline). Defaults reproduce the
         plain swipe-up entry, so existing callers are unaffected. A double-tap on
-        a bot without a family opens ``("general", "family")``; ``notice`` tells
+        a bot without a family opens ``("general", "connection")``; ``notice`` tells
         there why talking did not work.
         """
         valid = {sid for sid, _, _ in SECTIONS}
@@ -197,9 +197,9 @@ class SystemSettingsScreen:
             self.sub = "wifi"
             self._wifi.reset_connect()
             self._wifi.start_scan()
-        elif sub == "family":
-            self.sub = "family"
-            self._family.open(notice)
+        elif sub == "connection":
+            self.sub = "connection"
+            self._connection.open(notice)
 
     # --------------------------------------------------------- event input
 
@@ -231,7 +231,7 @@ class SystemSettingsScreen:
                 elif self._hit("confirm_go", xy):
                     action, self._confirm = self._confirm, None
                     if action == "disconnect":
-                        self._family.disconnect()
+                        self._connection.disconnect()
                         return
                     import system_control
                     if action == "restart":
@@ -292,10 +292,10 @@ class SystemSettingsScreen:
     # ------- per-section tap handlers (switches, steppers, nav rows) -------
 
     def _event_general(self, xy) -> None:
-        if self._hit("nav_family", xy):
-            self.sub = "family"
+        if self._hit("nav_connection", xy):
+            self.sub = "connection"
             self._kb_shift = False
-            self._family.open()
+            self._connection.open()
             return
         if self._hit("switch_ascending", xy):
             cur = bool(self._get(("alarm", "ascending_volume", "active"), False))
@@ -387,8 +387,8 @@ class SystemSettingsScreen:
             self._draw_wifi(screen, th)
         elif self.sub == "location":
             self._draw_location(screen, th)
-        elif self.sub == "family":
-            self._family.draw(screen, th)
+        elif self.sub == "connection":
+            self._connection.draw(screen, th)
 
         if self._confirm is not None:
             self._draw_confirm(screen, th)
@@ -524,7 +524,7 @@ class SystemSettingsScreen:
         y = self._stack_top(sum(heights) + gap * 3)
 
         self._nav_row(screen, th, y, 78, "device-desktop", "dodi app", "Your child's companion",
-                      self._family.status_label(), "nav_family")
+                      self._connection.status_label(), "nav_connection")
         y += 78 + gap
 
         mv = int(self._get(("audio", "volume"), 0))
@@ -660,8 +660,8 @@ class SystemSettingsScreen:
             self._wifi_event(xy)
         elif self.sub == "location":
             self._location_event(xy)
-        elif self.sub == "family":
-            self._family.handle(xy)
+        elif self.sub == "connection":
+            self._connection.handle(xy)
 
     def _sched_spans(self) -> list:
         sched = self._get(("night_mode", "schedule"), {}) or {}

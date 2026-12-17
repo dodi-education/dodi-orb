@@ -1,16 +1,19 @@
 """The "dodi app" sheet of the system settings: connect this bot to a family.
 
 Unpaired it takes the code a parent sees in the dodi app; paired it shows the
-kids the bot may talk to and lets a parent disconnect it. All the work happens
-in dodi-hub (see :mod:`hub`); requests run on a worker thread so the render loop
-never waits. Drawing and hit-testing primitives come from the settings screen.
+kids the bot may talk to and lets a parent disconnect it. The work is done by
+:mod:`platform_client`, on a worker thread so the render loop never waits.
+Drawing and hit-testing primitives come from the settings screen.
 """
 
 from __future__ import annotations
 
 import threading
+from typing import Callable
 
 import pygame
+
+from platform_client import PlatformError, State
 
 from . import icons, theme, widgets
 
@@ -20,7 +23,7 @@ CODE_CHARS = set("ABCDEFGHJKMNPQRSTUVWXYZ123456789")
 
 ERROR_COLOR = (206, 92, 80)
 
-# PairingErrorCode of the hub -> what a parent can do about it.
+# State.error -> what a parent can do about it.
 PAIRING_ERRORS = {
     "invalid_code": "That is not a valid code",
     "unknown_code": "Code not found. Check it or create a new one",
@@ -33,7 +36,7 @@ PAIRING_ERRORS = {
 }
 FALLBACK_ERROR = "That did not work. Please try again"
 
-# Why a paired bot can't talk right now (AiRefusal of the hub).
+# Why a paired bot can't talk right now (Conversation.refusal, PlatformError.code).
 REFUSALS = {
     "insufficient_balance": "Your dodi AI credit is used up",
     "key_locked": "dodi AI is paused for your account",
@@ -49,7 +52,7 @@ def format_code(code: str) -> str:
     return "-".join(padded[i:i + 4] for i in range(0, CODE_LENGTH, 4))
 
 
-class FamilySheet:
+class ConnectionSheet:
     def __init__(self, owner):
         self._owner = owner          # SystemSettingsScreen
         self._code = ""
@@ -59,22 +62,18 @@ class FamilySheet:
         self._hide_error = False        # typing again clears the last error
 
     @property
-    def _hub(self):
-        return self._owner._avatar.hub
+    def _platform(self):
+        return self._owner._avatar.platform
 
-    def snapshot(self) -> dict:
-        hub = self._hub
-        if hub is None:
-            return {"status": "unavailable", "error": None, "kids": [], "activeKidId": None}
-        return hub.snapshot()
+    def _state(self) -> State:
+        return self._platform.state if self._platform is not None else State()
 
     def status_label(self) -> str:
         """The navigation row's status."""
-        snap = self.snapshot()
-        if snap["status"] == "paired":
-            active = next((k["name"] for k in snap["kids"] if k["id"] == snap["activeKidId"]), None)
-            return active or "Connected"
-        return "Connecting…" if snap["status"] == "pairing" else "Not connected"
+        state = self._state()
+        if state.status == "paired":
+            return next((k.name for k in state.kids if k.id == state.active_kid_id), "Connected")
+        return "Connecting…" if state.status == "pairing" else "Not connected"
 
     def open(self, notice: str | None = None) -> None:
         self._code = ""
@@ -84,26 +83,27 @@ class FamilySheet:
 
     # --------------------------------------------------------------- actions
 
-    def _run(self, method: str, params: dict | None = None) -> None:
-        """Ask the hub on a worker thread."""
-        if self._busy or self._hub is None:
+    def _run(self, action: Callable[[], None]) -> None:
+        """Do something that may ask the platform, on a worker thread."""
+        if self._busy:
             return
         self._busy, self._error = True, None
-        hub = self._hub
 
         def work():
             try:
-                hub.request(method, params)
-            except Exception as e:  # HubError; anything else must not kill the UI either
-                self._error = getattr(e, "code", "failed")
+                action()
+            except PlatformError as e:
+                self._error = e.code
+            except Exception:  # must not kill the UI
+                self._error = "failed"
             finally:
                 self._busy = False
 
-        threading.Thread(target=work, name="hub-request", daemon=True).start()
+        threading.Thread(target=work, name="connection-sheet", daemon=True).start()
 
     def disconnect(self) -> None:
         self.notice = None
-        self._run("unpair")
+        self._run(self._platform.unpair)
 
     # ---------------------------------------------------------------- input
 
@@ -112,18 +112,17 @@ class FamilySheet:
         if o._hit("sheet_close", xy):
             o.sub = None
             return
-        snap = self.snapshot()
-        status = snap["status"]
-        if status == "paired":
+        state = self._state()
+        if state.status == "paired":
             for rect, kid_id in o._rects.get("_kid_rows", []):
                 if rect.collidepoint(xy):
-                    if kid_id != snap["activeKidId"]:
-                        self._run("select_kid", {"kidId": kid_id})
+                    if kid_id != state.active_kid_id:
+                        self._run(lambda: self._platform.select_kid(kid_id))
                     return
-            if o._hit("family_disconnect", xy):
+            if o._hit("disconnect", xy):
                 o._confirm = "disconnect"
                 return
-        elif status == "unpaired" and not self._busy:
+        elif state.status == "unpaired" and not self._busy:
             if o._kb_event(xy, self._on_char, self._on_back, self._on_connect):
                 return
         if not o._hit("sheet_panel", xy):
@@ -142,8 +141,8 @@ class FamilySheet:
     def _on_connect(self) -> None:
         if len(self._code) == CODE_LENGTH:
             self._hide_error = False
-            self._run("pair", {"code": self._code})
-            self._code = ""
+            code, self._code = self._code, ""
+            self._run(lambda: self._platform.pair(code))
 
     # ----------------------------------------------------------------- draw
 
@@ -151,27 +150,22 @@ class FamilySheet:
         o = self._owner
         panel = o._sheet(screen, th, 540, 588)
         o._sheet_header(screen, th, panel, "dodi app")
-        snap = self.snapshot()
-        status = snap["status"]
-        if status == "paired":
-            self._draw_paired(screen, th, panel, snap)
-        elif status == "pairing" or (status == "unpaired" and self._busy):
+        state = self._state()
+        if state.status == "paired":
+            self._draw_paired(screen, th, panel, state)
+        elif state.status == "pairing" or self._busy:
             o._spinner(screen, th, panel.centerx, panel.centery - 30, 24, theme.ACCENT)
             self._lines(screen, th, panel, panel.centery + 34,
                         "Connecting…", "Keep the dodi app open on your phone")
-        elif status == "unpaired":
-            self._draw_code(screen, th, panel, snap)
         else:
-            icons.blit(screen, "wifi-off", panel.centerx, panel.centery - 40, 40, th["muted"])
-            self._lines(screen, th, panel, panel.centery + 20,
-                        "Not available right now", "The dodi-hub service is not running")
+            self._draw_code(screen, th, panel, state)
 
     @staticmethod
     def _lines(screen, th, panel, y, title, sub) -> None:
         widgets.text(screen, title, 19, 800, th["ink"], center=(panel.centerx, y))
         widgets.text(screen, sub, 15, 600, th["muted"], center=(panel.centerx, y + 28))
 
-    def _draw_code(self, screen, th, panel, snap) -> None:
+    def _draw_code(self, screen, th, panel, state: State) -> None:
         o = self._owner
         widgets.text(screen, "In the dodi app, open Settings, Access, Add device",
                      15, 700, th["muted"], center=(panel.centerx, panel.y + 88))
@@ -181,13 +175,13 @@ class FamilySheet:
         pygame.draw.rect(screen, th["surface2"], fld, border_radius=18)
         widgets.text(screen, format_code(self._code), 34, 800,
                      th["ink"] if self._code else th["muted"], center=fld.center)
-        code = None if self._hide_error else (self._error or snap["error"])
+        code = None if self._hide_error else (self._error or state.error)
         if code:
             widgets.text(screen, PAIRING_ERRORS.get(code, FALLBACK_ERROR), 15, 800, ERROR_COLOR,
                          center=(panel.centerx, fld.bottom + 24))
         o._draw_keyboard(screen, th, panel, "Connect")
 
-    def _draw_paired(self, screen, th, panel, snap) -> None:
+    def _draw_paired(self, screen, th, panel, state: State) -> None:
         o = self._owner
         y = panel.y + 78
         if self.notice:
@@ -198,7 +192,7 @@ class FamilySheet:
             widgets.text(screen, "A parent can check this in the dodi app", 14, 600, th["muted"],
                          center=(box.centerx, box.centery + 13))
             y = box.bottom + 16
-        kids = snap["kids"]
+        kids = state.kids
         widgets.text(screen, "Dodi talks to", 15, 700, th["muted"], center=(panel.centerx, y + 8))
         y += 28
         bottom = panel.bottom - 22 - 56 - 16
@@ -206,12 +200,12 @@ class FamilySheet:
         rows = []
         for kid in kids[:max(0, (bottom - y) // rowh)]:
             r = pygame.Rect(panel.x + 22, y, panel.w - 44, rowh - 6)
-            on = kid["id"] == snap["activeKidId"]
+            on = kid.id == state.active_kid_id
             pygame.draw.rect(screen, th["surface2"] if on else th["surface"], r, border_radius=16)
-            widgets.text(screen, kid["name"], 20, 800, th["ink"], midleft=(r.x + 24, r.centery))
+            widgets.text(screen, kid.name, 20, 800, th["ink"], midleft=(r.x + 24, r.centery))
             if on:
                 icons.blit(screen, "check", r.right - 28, r.centery, 22, theme.ACCENT)
-            rows.append((r, kid["id"]))
+            rows.append((r, kid.id))
             y += rowh
         o._rects["_kid_rows"] = rows
         if not kids:
@@ -223,4 +217,4 @@ class FamilySheet:
         pygame.draw.rect(screen, ERROR_COLOR, btn, width=2, border_radius=18)
         widgets.text(screen, "Disconnecting…" if self._busy else "Disconnect", 18, 800, ERROR_COLOR,
                      center=btn.center)
-        o._rects["family_disconnect"] = btn
+        o._rects["disconnect"] = btn

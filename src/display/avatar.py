@@ -162,8 +162,8 @@ class AvatarDisplay:
         # the AI system prompt read one forecast cache); None -> info screen makes
         # its own.
         self._weather_controller = None
-        # Optional connection to dodi-hub (bound by main()); read by the settings.
-        self.hub = None
+        # Connection to the dodi app (bound by main()); used by the settings.
+        self.platform = None
 
     @property
     def mode(self) -> DisplayMode:

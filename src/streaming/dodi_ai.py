@@ -1,6 +1,6 @@
-"""dodi AI voice session: xAI realtime with the hub's short-lived token.
+"""dodi AI voice session: xAI realtime with a short-lived token.
 
-A paired dodi-bot holds no API key. The hub (src/hub) fetches a token that opens
+A paired dodi-bot holds no API key. src/platform_client fetches a token that opens
 one session; the sound then goes to xAI directly. The message names are those of
 xAI's current protocol, the same the dodi apps use.
 """

@@ -57,13 +57,13 @@ from streaming.dodi_ai import DodiAiProvider
 from streaming.factory import create_streaming_provider, is_provider_available
 from conversation import InactivityTimer, Mode, TurnRecorder
 from display import AvatarDisplay, detect_screen
-from hub import HubClient, HubError
 from night_mode import NightModeManager
 from night_mode.display_power import set_brightness, set_power
 from alarm.manager import AlarmManager
 from network import weather as weather_mod
 from network import wifi as wifi_mod
 from network.weather import WeatherController
+from platform_client import PlatformClient, PlatformError
 from settings_store import load_settings, save_settings
 from log_config import LOG_FORMAT, setup_file_logging
 
@@ -123,9 +123,9 @@ class DODI:
         self._provider = None
         self._persona: str = ""
 
-        # The family this bot belongs to, if a parent connected it (dodi-hub).
-        self._hub = HubClient()
-        self._turns: Optional[TurnRecorder] = None  # set while the hub records
+        # The family this bot belongs to, if a parent connected it in the dodi app.
+        self._platform = PlatformClient()
+        self._turns: Optional[TurnRecorder] = None  # set while a family's talk is recorded
 
         # Shared weather forecast: fetched in the background and injected into the
         # AI system prompt so the user can ask about the weather. Shared with the
@@ -325,13 +325,9 @@ class DODI:
         if self._turns is not None:
             self._turns.finish()
 
-    def _record_turn(self, role: str, text: str, began: str) -> None:
-        """A finished turn of a family's conversation: the hub saves it."""
-        self._hub.send("conversation_round", {"role": role, "text": text, "occurredAt": began})
-
-    def _open_family_sheet(self, notice: Optional[str] = None) -> None:
+    def _open_connection_sheet(self, notice: Optional[str] = None) -> None:
         if self._avatar is not None:
-            self._avatar.open_system_settings_at("general", "family", notice)
+            self._avatar.open_system_settings_at("general", "connection", notice)
 
     # ----------------------------------------------------------- mode changes
 
@@ -340,29 +336,27 @@ class DODI:
         if self._mode == Mode.NORMAL:
             return
 
-        # Connected to a family: the hub says who DODI is today and opens the line.
+        if not self.use_streaming:
+            logger.error("Voice streaming is disabled. Staying DEAF.")
+            return
+
+        # Connected to a family: the child's companion, on the family's dodi AI.
         family = None
-        if self.use_streaming and self._hub.is_paired:
+        if self._platform.is_paired:
             loop = asyncio.get_running_loop()
             try:
-                family = await loop.run_in_executor(None, self._hub.request, "conversation_start")
-            except HubError as e:
+                family = await loop.run_in_executor(None, self._platform.start_conversation)
+            except PlatformError as e:
                 logger.error(f"Cannot start a conversation: {e.code}. Staying DEAF.")
-                self._open_family_sheet("offline")
+                self._open_connection_sheet("offline")
                 return
-            if family["voice"] is None and not self._can_use_voice_streaming():
-                logger.error(f"dodi AI refused: {family['refusal']}. Staying DEAF.")
-                self._open_family_sheet(family["refusal"])
+            if family.voice is None and not self._can_use_voice_streaming():
+                logger.error(f"dodi AI refused: {family.refusal}. Staying DEAF.")
+                self._open_connection_sheet(family.refusal)
                 return
         elif not self._can_use_voice_streaming():
-            if self.use_streaming and self._hub.is_available:
-                # Not connected and no API key of its own: ask for a parent's code.
-                self._open_family_sheet()
-                return
-            logger.error(
-                "Voice streaming unavailable (disabled or missing API key for "
-                f"'{self.streaming_provider_name}'). Staying DEAF."
-            )
+            # Not connected and no API key of its own: ask for a parent's code.
+            self._open_connection_sheet()
             return
 
         logger.info("Entering NORMAL mode (microphone on)")
@@ -374,14 +368,10 @@ class DODI:
 
         # Fresh provider per activation (connect-on-activate).
         try:
-            if family is not None and family["voice"] is not None:
-                voice = family["voice"]
+            if family is not None and family.voice is not None:
                 provider = DodiAiProvider(
-                    token=voice["token"],
-                    url=voice["url"],
-                    model=voice["model"],
-                    voice=voice["voice"],
-                    greeting=family["greeting"],
+                    **family.voice._asdict(),
+                    greeting=family.greeting,
                     input_sample_rate=self.sample_rate,
                     volume=self.volume,
                 )
@@ -393,10 +383,10 @@ class DODI:
                     volume=self.volume,
                 )
             if family is not None:
-                self._turns = TurnRecorder(self._record_turn)
+                self._turns = TurnRecorder(self._platform.record_turn)
                 provider.on_fragment = self._turns.add
             await provider.start_session(
-                system_prompt=self.build_system_prompt(family and family["instructions"]),
+                system_prompt=self.build_system_prompt(family and family.instructions),
                 on_transcript=self._on_transcript,
                 on_end=self._on_turn_end,
             )
@@ -419,7 +409,7 @@ class DODI:
             return
         turns, self._turns = self._turns, None
         turns.finish()
-        self._hub.send("conversation_end")
+        self._platform.end_conversation()
 
     async def _enter_deaf(self) -> None:
         """NORMAL -> DEAF (also the startup state): disconnect + mic off.
@@ -653,7 +643,7 @@ class DODI:
                 if self._provider is None or not self._provider.is_connected:
                     logger.warning("Provider connection lost - returning to DEAF")
                     await self._enter_deaf()
-                elif self._turns is not None and self._hub.snapshot()["status"] == "unpaired":
+                elif self._turns is not None and not self._platform.is_paired:
                     logger.info("Disconnected by a parent - returning to DEAF")
                     await self._enter_deaf()
                 elif self._timer.expired():
@@ -670,14 +660,14 @@ class DODI:
         print()
         print("=" * 50)
         print("  DODI is ready (starting in DEAF mode)")
-        if self._hub.is_paired:
+        if not self.use_streaming:
+            print("  Live provider: UNAVAILABLE (streaming.enabled is off)")
+        elif self._platform.is_paired:
             print("  Live provider: dodi AI (connected to a family)")
         elif self._can_use_voice_streaming():
             print(f"  Live provider: {self.streaming_provider_name}")
-        elif self._hub.is_available:
-            print("  Live provider: none yet. Double-tap to connect DODI to the dodi app")
         else:
-            print("  Live provider: UNAVAILABLE (check API key / streaming.enabled)")
+            print("  Live provider: none yet. Double-tap to connect DODI to the dodi app")
         print(f"  Inactivity timeout: {self.active_timeout:.0f}s")
         print("  Double-tap the screen to start/stop talking.")
         print("  Press Ctrl+C to exit")
@@ -744,8 +734,8 @@ def main() -> int:
         logger.exception("Initialization error")
         return 1
 
-    # Link to the family's data (optional service, see src/hub)
-    dodi._hub.start()
+    # Link to the family in the dodi app, if a parent connected one
+    dodi._platform.start()
 
     # Detect and start display
     print("[3/4] Checking for display...")
@@ -754,7 +744,7 @@ def main() -> int:
         dodi._avatar = AvatarDisplay()
         dodi._avatar.bind_settings(settings, save_settings, dodi.apply_setting)
         dodi._avatar.bind_weather(dodi._weather)  # share one forecast cache
-        dodi._avatar.hub = dodi._hub
+        dodi._avatar.platform = dodi._platform
         dodi._avatar.start()
         dodi._avatar.set_deaf(True)  # boot showing headphones (DEAF)
     else:
@@ -797,7 +787,7 @@ def main() -> int:
             dodi._night_mode.stop()
         if dodi._avatar:
             dodi._avatar.stop()
-        dodi._hub.stop()
+        dodi._platform.stop()
 
     return 0
 
