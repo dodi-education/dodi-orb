@@ -20,7 +20,7 @@ def load(name):
 
 
 DATA = load("device-data")
-ROBOT = next(p for p in load("device-pairing")["pairings"] if p["setup"]["kind"] == "robot")
+GLOBE = next(p for p in load("device-pairing")["pairings"] if p["setup"]["kind"] == "globe")
 
 
 @pytest.mark.skipif(not APP_VECTORS.is_dir(), reason="dodi-app is not checked out beside this repository")
@@ -66,25 +66,25 @@ def test_sealed_values():
 
 
 def test_pairing_proofs():
-    setup, device = ROBOT["setup"], ROBOT["device"]
-    assert pairing.parse_code(ROBOT["code"]) == (setup["lookupId"], setup["secret"])
-    assert pairing.parse_code(ROBOT["code"].lower().replace("-", " ")) == (setup["lookupId"], setup["secret"])
+    setup, device = GLOBE["setup"], GLOBE["device"]
+    assert pairing.parse_code(GLOBE["code"]) == (setup["lookupId"], setup["secret"])
+    assert pairing.parse_code(GLOBE["code"].lower().replace("-", " ")) == (setup["lookupId"], setup["secret"])
     assert pairing.parse_code("KPLX-4821-ABCD") is None  # no L in a code
     keys = pairing.derive_proof_keys(setup["lookupId"], setup["secret"])
-    assert enc.to_base64url(keys.device) == ROBOT["deviceProofKey"]
-    assert enc.to_base64url(keys.family) == ROBOT["familyProofKey"]
+    assert enc.to_base64url(keys.device) == GLOBE["deviceProofKey"]
+    assert enc.to_base64url(keys.family) == GLOBE["familyProofKey"]
     public = [device[k] for k in ("deviceId", "kemPublicKey", "signPublicKey", "kemKeySignature")]
-    assert pairing.prove_device(keys.device, setup["lookupId"], *public) == ROBOT["deviceProof"]
+    assert pairing.prove_device(keys.device, setup["lookupId"], *public) == GLOBE["deviceProof"]
 
 
 def test_only_the_familys_delivery_is_accepted():
-    delivery = ROBOT["delivery"]
+    delivery = GLOBE["delivery"]
     stored = {
         "device_id": delivery["deviceId"],
         "account_id": delivery["accountId"],
         "kid_id": delivery["kidId"],
-        "family_proof_key": ROBOT["familyProofKey"],
-        "delivery": {"key_id": delivery["keyId"], "wrap": delivery["wrap"], "proof": ROBOT["familyProof"]},
+        "family_proof_key": GLOBE["familyProofKey"],
+        "delivery": {"key_id": delivery["keyId"], "wrap": delivery["wrap"], "proof": GLOBE["familyProof"]},
     }
     assert pairing.is_from_family(stored)
     assert not pairing.is_from_family({**stored, "account_id": stored["kid_id"]})

@@ -194,7 +194,7 @@ class FakePlatform:
             return httpx.Response(status, content=json.dumps(value))  # json=None would send nothing
 
         if name == "GET /api/authorized-clients/self":
-            return reply({"kind": "robot", "kid_ids": self.allowed})
+            return reply({"kind": "globe", "kid_ids": self.allowed})
         if name == "DELETE /api/authorized-clients/self":
             self.is_removed = True
             return reply({"ok": True})

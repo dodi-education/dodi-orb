@@ -69,7 +69,7 @@ def _message(*parts: str) -> bytes:
 
 
 def prove_device(key: bytes, lookup_id: str, device_id: str, kem_key: str, sign_key: str, signature: str) -> str:
-    parts = ("dodi/pairing/device-proof/v1", "robot", lookup_id, device_id, kem_key, sign_key, signature)
+    parts = ("dodi/pairing/device-proof/v1", "globe", lookup_id, device_id, kem_key, sign_key, signature)
     return to_base64url(hmac_sha256(key, _message(*parts)))
 
 
@@ -119,7 +119,7 @@ def redeem(http: httpx.Client, typed: str, name: str) -> dict:
         response = http.post(
             f"{platform_url()}/api/device-setups/redeem",
             json={
-                "kind": "robot",
+                "kind": "globe",
                 "lookup_id": lookup_id,
                 "device_id": device_id,
                 "kem_public_key": keys.kem_public_key,
