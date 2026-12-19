@@ -183,5 +183,9 @@ class Vault:
         key_id = self._current.get(kid_id, FAMILY_KEY_ID)
         return seal(self._keys[key_id], plaintext, key_id)
 
+    def seal_for_family(self, plaintext: str) -> str:
+        """Seal something every device of the family may open, such as a call's key."""
+        return seal(self._keys[FAMILY_KEY_ID], plaintext, FAMILY_KEY_ID)
+
     def seal_json_for(self, kid_id: str, value: Any) -> str:
         return self.seal_for(kid_id, json.dumps(value, ensure_ascii=False, separators=(",", ":")))

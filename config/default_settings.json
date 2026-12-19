@@ -169,6 +169,11 @@
       }
     }
   },
+  "calls": {
+    "enabled": false,
+    "ring_volume": 60,
+    "ring_timeout_seconds": 45
+  },
   "debug": {
     "log_file": null,
     "max_log_size": "100M"

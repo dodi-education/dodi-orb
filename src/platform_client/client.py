@@ -19,6 +19,7 @@ from typing import Callable, NamedTuple, Optional
 import httpx
 
 from .api import AiRefusedError, Api, LiveChannel, UnpairedError, new_http
+from .calls import Call, CallRefused, Calls, Join, Target
 from .conversations import Conversations
 from .encryption import DeviceKeys, Vault, from_base64url
 from .family import Context, Family, Kid
@@ -106,6 +107,7 @@ class _Link:
         self.family = Family(self.api, vault)
         self.conversations = Conversations(self.family, storage)
         self.memory = MemoryUpdater(self.family, http)
+        self.calls = Calls(self.api, vault)
         self.channel: Optional[LiveChannel] = None
 
 
@@ -132,6 +134,10 @@ class PlatformClient:
         self._turns = _Worker("platform-turns")
         self._saves = _Worker("platform-saves")
         self._memories = _Worker("platform-memory")
+        # Set when something about a call may have changed: read current_call() then.
+        self.call_event = threading.Event()
+        self._takes_calls: Optional[bool] = None  # the device's setting; None until it is known
+        self._availability = _Worker("platform-calls")
 
     # ------------------------------------------------------------- lifecycle
 
@@ -196,12 +202,19 @@ class PlatformClient:
         if event == "unpaired":
             link.api.confirm_paired()  # only the platform's own answer counts
             return
+        if event == "call":
+            # Nothing about the family changed: only look at the call.
+            self.call_event.set()
+            return
         link.family.is_live = event != "lost"
         link.family.mark_changed()
         if event == "lost":
             return
         self._refresh_kids(link)
         if event == "ready":
+            # A call may have started or ended while the channel was down.
+            self.call_event.set()
+            self._tell_availability(link)
             # Back online, at the latest every hour: catch up on what is left.
             for kid in self._state.kids:
                 self._save_later(link, kid.id)
@@ -356,6 +369,66 @@ class PlatformClient:
                 self._save_later(link, kid_id)
 
         self._turns.submit("keeping a turn", keep)
+
+    # ----------------------------------------------------------------- calls
+
+    def set_takes_calls(self, enabled: bool) -> None:
+        """The device's "Calls" switch. The platform is told now and at every reconnect."""
+        self._takes_calls = bool(enabled)
+        link = self._link
+        if link is not None:
+            self._tell_availability(link)
+
+    def _tell_availability(self, link: _Link) -> None:
+        takes_calls = self._takes_calls
+        if takes_calls is None:
+            return
+
+        def tell() -> None:
+            if self._link is link:
+                link.calls.set_availability(takes_calls)
+
+        self._availability.submit("telling whether this device takes calls", tell)
+
+    def _calls(self) -> Calls:
+        link = self._link
+        if link is None:
+            raise CallRefused("not_paired")
+        return link.calls
+
+    def _call_request(self, ask):
+        try:
+            return ask(self._calls())
+        except UnpairedError:
+            raise CallRefused("not_paired") from None
+
+    def call_targets(self) -> tuple[bool, list[Target]]:
+        """Whether calls are switched on, and the devices this one can call. Blocks."""
+        return self._call_request(lambda calls: calls.targets())
+
+    def start_call(self, target_id: str) -> Join:
+        return self._call_request(lambda calls: calls.start(target_id))
+
+    def current_call(self) -> Optional[Call]:
+        """The live call this device is part of, if any. Blocks."""
+        return self._call_request(lambda calls: calls.current())
+
+    def accept_call(self, call_id: str) -> Join:
+        return self._call_request(lambda calls: calls.accept(call_id))
+
+    def decline_call(self, call_id: str, reason: str = "declined") -> None:
+        self._call_request(lambda calls: calls.decline(call_id, reason))
+
+    def end_call(self, call_id: str) -> None:
+        self._call_request(lambda calls: calls.end(call_id))
+
+    def is_caller(self, call: Call) -> bool:
+        return self._call_request(lambda calls: calls.is_caller(call))
+
+    def kid_names(self, kid_ids) -> list[str]:
+        """First names of those of ``kid_ids`` this device knows, in their order."""
+        names = {kid.id: kid.name for kid in self._state.kids}
+        return [names[i] for i in kid_ids if names.get(i)]
 
     def end_conversation(self) -> None:
         """Save what is left, then bring the memory up to date."""

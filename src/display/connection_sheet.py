@@ -1,7 +1,9 @@
 """The "dodi app" sheet of the system settings: connect this bot to a family.
 
 Unpaired it takes the code a parent sees in the dodi app; paired it shows the
-kids the bot may talk to and lets a parent disconnect it. The work is done by
+kids the bot may talk to, the "Calls" switch (may the family's other devices
+call this one; off unless somebody switches it on here) and lets a parent
+disconnect it. The work is done by
 :mod:`platform_client`, on a worker thread so the render loop never waits.
 Drawing and hit-testing primitives come from the settings screen.
 """
@@ -44,6 +46,10 @@ REFUSALS = {
     "offline": "No connection to dodi",
 }
 FALLBACK_REFUSAL = "dodi AI does not answer right now"
+
+CALLS_TITLE = "Calls"
+CALLS_ON = "Your family's devices can call this dodi"
+CALLS_OFF = "Nobody can call this dodi"
 
 
 def format_code(code: str) -> str:
@@ -119,6 +125,9 @@ class ConnectionSheet:
                     if kid_id != state.active_kid_id:
                         self._run(lambda: self._platform.select_kid(kid_id))
                     return
+            if o._hit("switch_calls", xy):
+                self._set_calls(not self._takes_calls())
+                return
             if o._hit("disconnect", xy):
                 o._confirm = "disconnect"
                 return
@@ -127,6 +136,13 @@ class ConnectionSheet:
                 return
         if not o._hit("sheet_panel", xy):
             o.sub = None
+
+    def _takes_calls(self) -> bool:
+        return bool(self._owner._get(("calls", "enabled"), False))
+
+    def _set_calls(self, enabled: bool) -> None:
+        """Write the switch; the platform is told through the live-apply hook."""
+        self._owner._set(("calls", "enabled"), enabled, apply_key="calls.enabled")
 
     def _on_char(self, ch: str) -> None:
         ch = ch.upper()
@@ -195,7 +211,8 @@ class ConnectionSheet:
         kids = state.kids
         widgets.text(screen, "Dodi talks to", 15, 700, th["muted"], center=(panel.centerx, y + 8))
         y += 28
-        bottom = panel.bottom - 22 - 56 - 16
+        calls = pygame.Rect(panel.x + 22, panel.bottom - 22 - 56 - 14 - 72, panel.w - 44, 72)
+        bottom = calls.y - 16
         rowh = 60
         rows = []
         for kid in kids[:max(0, (bottom - y) // rowh)]:
@@ -213,8 +230,20 @@ class ConnectionSheet:
         if self._error:
             text = REFUSALS.get(self._error, FALLBACK_ERROR)
             widgets.text(screen, text, 15, 800, ERROR_COLOR, center=(panel.centerx, bottom + 2))
+        self._draw_calls(screen, th, calls)
         btn = pygame.Rect(panel.x + 22, panel.bottom - 22 - 56, panel.w - 44, 56)
         pygame.draw.rect(screen, ERROR_COLOR, btn, width=2, border_radius=18)
         widgets.text(screen, "Disconnecting…" if self._busy else "Disconnect", 18, 800, ERROR_COLOR,
                      center=btn.center)
         o._rects["disconnect"] = btn
+
+    def _draw_calls(self, screen, th, row) -> None:
+        """The "Calls" switch: off until somebody switches it on at this device."""
+        on = self._takes_calls()
+        pygame.draw.rect(screen, th["surface2"], row, border_radius=16)
+        icons.blit(screen, "phone", row.x + 34, row.centery, 26, theme.ACCENT)
+        widgets.text(screen, CALLS_TITLE, 19, 800, th["ink"], midleft=(row.x + 62, row.centery - 11))
+        widgets.text(screen, CALLS_ON if on else CALLS_OFF, 14, 600, th["muted"],
+                     midleft=(row.x + 62, row.centery + 12))
+        widgets.draw_switch(screen, th, row.right - 16 - 74, row.centery - 21, on)
+        self._owner._rects["switch_calls"] = row  # the whole row: an easy target

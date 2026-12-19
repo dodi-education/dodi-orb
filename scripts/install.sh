@@ -664,9 +664,9 @@ echo -e "${BLUE}[5/8] Installing Python dependencies...${NC}"
 
 # Check if key packages are already installed to skip slow pip install
 # These are the slowest/most important packages from requirements.txt
-# (the last three are for the connection to the dodi app)
+# (the last four are for the connection to the dodi app and its calls)
 KEY_PACKAGES=("pyaudio" "sounddevice" "google.genai" "websockets" "nacl.bindings"
-    "cryptography.hazmat.primitives.asymmetric.mldsa")
+    "cryptography.hazmat.primitives.asymmetric.mldsa" "livekit.rtc")
 PACKAGES_MISSING=false
 
 for pkg in "${KEY_PACKAGES[@]}"; do

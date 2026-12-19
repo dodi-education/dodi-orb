@@ -193,7 +193,7 @@ class Api:
 class LiveChannel:
     """Hears about changes at once, on its own thread.
 
-    ``on_event`` gets ``ready``, ``context_changed``, ``unpaired`` and ``lost``.
+    ``on_event`` gets ``ready``, ``context_changed``, ``call``, ``unpaired`` and ``lost``.
     While the channel is down, every attempt to reconnect is also the check-in.
     """
 
@@ -219,7 +219,7 @@ class LiveChannel:
                 for name in self._api.events():
                     if self._stop.is_set():
                         return
-                    if name in ("ready", "context_changed", "unpaired"):
+                    if name in ("ready", "context_changed", "call", "unpaired"):
                         is_ready = is_ready or name == "ready"
                         self._on_event(name)
                         retry = self._first_retry  # only once it could be handled

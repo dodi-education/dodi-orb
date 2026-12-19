@@ -14,6 +14,14 @@
 - In normal mode, after a configurable inactivity timeout (`conversation.timeout_seconds`) with no one speaking, the bot returns to deaf mode automatically.
 - There is no wake word and no offline speech-to-text / text-to-speech: speech recognition and synthesis happen inside the cloud live-conversation session.
 
+## CALLS:
+- A paired Orb can call, and be called by, the family's other devices (and be called by a parent from the dodi app). Off by default: the "Calls" switch is in System Settings > General > dodi app (`calls.enabled`), and the device tells the platform its position.
+- A call is a third state on top of deaf: the conversation with the AI ends first (`_enter_deaf`), and the inactivity timeout does not run during a call.
+- **A call is never accepted by the device.** It rings and shows who calls; the microphone stays off until a person taps Accept (on the calling side: until the other side accepted). Nothing may weaken this: an Orb that answers by itself is a listening device.
+- Night mode and a ringing alarm win: an incoming call is answered with "unavailable", and a running call ends when either starts.
+- Audio is end-to-end encrypted with a key only the family's devices can open; the platform and the rtc server never get it. `src/calls/rtc.py` is the only file that knows the rtc library (LiveKit). The call's state is `src/calls/manager.py`, driven by the control loop and tested without hardware.
+- A single-finger swipe right on the avatar opens the calls page (only while "Calls" is on); a swipe left returns.
+
 ## ALARM:
 - Alarms are decoupled from night mode (night mode is now only a scheduled clock/blank display). Alarm config lives in the top-level `alarm` block of settings.json: a per-day weekly `schedule` plus a `one_time_alarm` override (each `{active, time, audio}`). A one-time alarm overrides the next ring, then auto-deactivates.
 - A standalone alarm engine (`src/alarm/`) fires alarms at their time (looped audio + lit clock), dismissed by a screen tap.

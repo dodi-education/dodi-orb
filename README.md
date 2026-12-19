@@ -27,6 +27,9 @@ the microphone **off by default** for privacy.
   ascending-volume ramp; dismiss with a tap.
 - **On-device settings** — touch menus for volume, Wi-Fi, location, display
   power, and the night/alarm schedules. No keyboard needed.
+- **Calls** (optional, off by default): call the family's other dodi devices and be
+  called by them or by a parent from the dodi app. End-to-end encrypted; DODI
+  rings and never answers by itself.
 - **Part of your family** (optional) — connect DODI to the dodi app with a code.
   It then knows your child, is the companion you chose, and remembers
   conversations, all end-to-end encrypted.
@@ -177,14 +180,17 @@ immediately and disconnects.
 
 ### Screens & gestures
 
-DODI is touch-only — there is no physical button. The display shows one of four
-views (avatar, info, night clock, blank), navigated by gestures:
+DODI is touch-only — there is no physical button. The display shows one of five
+views (avatar, info, calls, night clock, blank), navigated by gestures:
 
 | Gesture | Where | Action |
 |---------|-------|--------|
 | **Double-tap** | Avatar | Start / stop talking (DEAF ↔ NORMAL) |
 | **Single tap** | Avatar | DODI laughs |
 | **Swipe left / right** | Avatar ↔ Info | Show / hide the info screen |
+| **Swipe right / left** | Avatar ↔ Calls | Show / hide the calls page (only while Calls is switched on) |
+| **Tap** | Calls page | Call that device |
+| **Tap Accept / Decline / Hang up** | A call | Answer, refuse or end it |
 | **Two-finger swipe up** | Any screen | Open **System Settings** |
 | **Two-finger swipe down** | Any screen | Open **Alarm Settings** |
 | **Tap** | Alarm ringing / night clock | Dismiss the alarm |
@@ -198,6 +204,28 @@ forecast** with condition icons and high/low temperatures. The conversation
 keeps running while it's shown. Weather appears once a location is set and the
 internet is reachable; otherwise a tap routes you to the relevant System
 Settings section.
+
+### Calls
+
+Once DODI is connected to the dodi app, it can talk to the family's other dodi
+devices. Calls are **off by default**: switch them on under **System Settings >
+General > dodi app > Calls**, on every device that should take part.
+
+- **Calling**: swipe right from the avatar and tap a device. It rings there for
+  45 seconds. If nobody answers, or the device is not reachable, DODI says
+  "Not reachable right now", whatever the reason.
+- **Being called**: DODI rings and shows who calls: the names of the calling
+  device's kids, or "A parent is calling" for a call from the dodi app. **DODI
+  never answers by itself.** The microphone stays off until somebody taps
+  Accept.
+- A call ends the conversation with the AI first. Night mode and a ringing alarm
+  win over a call: DODI is not reachable then, and a running call ends.
+- The audio is encrypted from device to device with a key only your family's
+  devices can open. The dodi platform arranges the call and the rtc server
+  passes the audio on; neither can listen.
+
+Calls have not been tried on the hardware yet: see `scripts/call_spike.py` and
+`hardware/README.md` (§4, Calls).
 
 ### Night mode
 
@@ -257,6 +285,9 @@ dodi app**. Remove DODI in the app, or with **Disconnect** on its screen: it the
 forgets everything about your family. While it is connected it holds your family's
 key, so treat it like a phone you are signed in on.
 
+With **Calls** switched on in the same sheet, the family's other devices can call
+DODI (see [Calls](#calls)); it is off until you switch it on here.
+
 The code is in `src/platform_client/`. DODI calls the dodi platform directly and
 does all encryption itself; the key and turns that could not be saved yet are in
 `~/.local/share/dodi-bot`, which only DODI's user can read. The logs say what
@@ -308,6 +339,12 @@ shared across threads). Abbreviated schema:
     "volume": 30,                                  // master volume (0–100)
     "input_device": "seeed-2mic-voicecard",
     "sample_rate": 16000
+  },
+
+  "calls": {
+    "enabled": false,                              // may other devices call this one
+    "ring_volume": 60,                             // 0–100, independent of audio.volume
+    "ring_timeout_seconds": 45
   },
 
   "streaming": {
@@ -363,23 +400,28 @@ dodi-orb/
 │   ├── default.txt  default_de.txt  teacher.txt  storyteller.txt
 ├── assets/
 │   ├── audio/morning.mp3      # Default alarm sound
+│   ├── audio/dodi-ring.mp3    # The ring of an incoming call
 │   ├── fonts/                 # Nunito TTFs (UI font)
 │   └── icons/tabler/          # Vendored Tabler SVG icons (UI)
 ├── scripts/
-│   └── install.sh             # Raspberry Pi setup + autostart service
+│   ├── install.sh             # Raspberry Pi setup + autostart service
+│   └── call_spike.py          # Tries a call's audio on the hardware (echo, load, heat)
 ├── src/
 │   ├── main.py                # Entry point + DEAF/NORMAL control loop
 │   ├── settings_store.py      # Atomic, thread-safe settings I/O
 │   ├── alarm/                 # Standalone alarm engine (schedule + playback)
 │   ├── audio/                 # Mic capture, playback, WM8960 mute (pop-free)
+│   ├── calls/                 # Calls between devices: state (manager.py), ring,
+│   │                          #   encrypted room (rtc.py, the only rtc-library user)
 │   ├── conversation/          # DEAF/NORMAL state machine + inactivity timer
 │   ├── display/               # Pygame avatar + info / settings / alarm screens
 │   │   ├── avatar.py  info_screen.py  system_settings_screen.py
+│   │   ├── calls_screen.py  call_overlay.py  connection_sheet.py
 │   │   ├── settings_screen.py  detect.py  icons.py  theme.py  widgets.py
 │   ├── network/               # weather.py (Open-Meteo), geocode.py, wifi.py (nmcli)
 │   ├── night_mode/            # Scheduled clock/blank display + backlight control
 │   ├── platform_client/       # Connection to the dodi app: pairing, encryption,
-│   │                          #   conversations, memory
+│   │                          #   conversations, memory, calls (calls.py)
 │   ├── sensors/               # cpu_temp.py (thermal-zone reader for info screen)
 │   └── streaming/             # Live providers
 │       ├── provider_base.py  factory.py

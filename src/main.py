@@ -11,6 +11,10 @@ DODI runs a native, full-duplex live conversation with a cloud AI provider
 
 The screen is double-tapped to toggle modes. NORMAL drops back to DEAF after a
 configurable inactivity timeout, or immediately on another double-tap.
+
+A call with another device of the family is a third state on top of DEAF: the
+conversation with the AI ends first, and the microphone only opens once a
+person accepted the call on the screen (see ``calls``).
 """
 
 import sys
@@ -53,6 +57,8 @@ ensure_venv()
 from dotenv import load_dotenv
 
 from audio import AudioInput, AudioOutput
+from calls import CallManager
+from calls.ringtone import Ringtone
 from streaming.dodi_ai import DodiAiProvider
 from streaming.factory import create_streaming_provider, is_provider_available
 from conversation import InactivityTimer, Mode, TurnRecorder
@@ -143,6 +149,20 @@ class DODI:
         self._audio_input: Optional[AudioInput] = None
         self._audio_output: Optional[AudioOutput] = None
 
+        # Calls with the family's other devices. Off unless the "Calls" switch is
+        # on; the platform is told the switch's position at every (re)connect.
+        self._platform.set_takes_calls(self._calls_enabled())
+        self._calls = CallManager(
+            self._platform,
+            self._open_call_room,
+            Ringtone(self._init_audio_output, self._ring_volume),
+            is_enabled=self._calls_enabled,
+            is_blocked=self._is_call_blocked,
+            before_call=self._enter_deaf,
+            on_incoming=self._on_incoming_call,
+            ring_timeout_seconds=float(self._calls_config().get("ring_timeout_seconds", 45)),
+        )
+
     # --------------------------------------------------------------- helpers
 
     def _init_audio_input(self) -> AudioInput:
@@ -159,6 +179,37 @@ class DODI:
         if self._audio_output is None:
             self._audio_output = AudioOutput(volume=self.volume)
         return self._audio_output
+
+    # ----------------------------------------------------------------- calls
+
+    def _calls_config(self) -> dict:
+        return self.settings.get("calls") or {}
+
+    def _calls_enabled(self) -> bool:
+        """The device's "Calls" switch (off by default)."""
+        return bool(self._calls_config().get("enabled", False))
+
+    def _ring_volume(self) -> int:
+        return int(self._calls_config().get("ring_volume", 60))
+
+    def _is_call_blocked(self) -> bool:
+        """Night mode and a ringing alarm win over a call: unreachable while they last."""
+        if self._night_mode is not None and self._night_mode.is_active():
+            return True
+        return self._alarm is not None and self._alarm.is_ringing()
+
+    def _open_call_room(self):
+        """The audio of a call. Imported here: only a call needs the rtc library."""
+        from calls.rtc import LiveKitRoom
+
+        audio = self.settings.get("audio", {})
+        return LiveKitRoom(input_device=self.device_name, output_device=audio.get("output_device"))
+
+    def _on_incoming_call(self) -> None:
+        """A call rings: it takes the screen, like an alarm does."""
+        if self._avatar is not None:
+            self._avatar.close_settings()
+        self._last_interaction = time.monotonic()
 
     def apply_setting(self, key: str, value) -> None:
         """Live-apply a change from the system settings UI.
@@ -205,6 +256,8 @@ class DODI:
                     mgr._disable_wifi = bool(value)
             elif key == "internet.disable_wifi":
                 self._apply_wifi_disabled(bool(value))
+            elif key == "calls.enabled":
+                self._platform.set_takes_calls(bool(value))
         except Exception as e:
             logger.warning(f"apply_setting({key!r}) failed: {e}")
 
@@ -504,8 +557,10 @@ class DODI:
 
         alarm_ringing = self._alarm is not None and self._alarm.is_ringing()
         settings_open = av.settings_active
+        in_call = self._calls.is_active
         night = self._night_mode is not None and self._night_mode.is_active()
         context = ("alarm" if alarm_ringing else
+                   "call" if in_call else
                    "settings" if settings_open else
                    "night" if night else "day")
 
@@ -517,9 +572,9 @@ class DODI:
             if self._display_off:
                 self._wake_display(night)
 
-        # The alarm and settings overlay own the screen outright; never park
-        # beneath them (they manage their own mode/brightness).
-        if alarm_ringing or settings_open:
+        # The alarm, a call and the settings overlay own the screen outright;
+        # never park beneath them (they manage their own mode/brightness).
+        if alarm_ringing or in_call or settings_open:
             self._last_interaction = now
             return
 
@@ -615,6 +670,20 @@ class DODI:
                     self._handle_settings_backlight(settings_open)
                     settings_was_open = settings_open
 
+                # A call with another device: the manager rings, opens and closes
+                # it (and ends it when night mode or an alarm starts). While one
+                # is active the device belongs to it: no conversation, and a
+                # double-tap means nothing.
+                try:
+                    await self._calls.tick()
+                except Exception as e:
+                    logger.error(f"Call handling failed: {e}")
+                if self._calls.is_active:
+                    if self._avatar is not None:
+                        self._avatar.double_tap_event.clear()
+                    await asyncio.sleep(0.05)
+                    continue
+
                 # Night mode, a ringing alarm, or the open settings overlay each
                 # take over the device — pause the conversation loop (mic off)
                 # while any of them is active.
@@ -650,6 +719,10 @@ class DODI:
                     logger.info("Inactivity timeout - returning to DEAF")
                     await self._enter_deaf()
         finally:
+            try:
+                await self._calls.stop()
+            except Exception as e:
+                logger.warning(f"Error ending the call during shutdown: {e}")
             try:
                 await self._enter_deaf()
             except Exception as e:
@@ -745,6 +818,7 @@ def main() -> int:
         dodi._avatar.bind_settings(settings, save_settings, dodi.apply_setting)
         dodi._avatar.bind_weather(dodi._weather)  # share one forecast cache
         dodi._avatar.platform = dodi._platform
+        dodi._avatar.calls = dodi._calls
         dodi._avatar.start()
         dodi._avatar.set_deaf(True)  # boot showing headphones (DEAF)
     else:

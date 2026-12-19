@@ -1,6 +1,6 @@
 """The platform, dodi AI, the thinking model and a parent's app, as far as DODI can tell.
 
-Enough to play a pairing, a conversation and a removal without a server.
+Enough to play a pairing, a conversation, a call and a removal without a server.
 """
 
 import json
@@ -74,6 +74,13 @@ class FakePlatform:
         self.tamper = None  # changes the delivered key: a lying platform
         self.always = None  # one answer to everything: a broken platform
         self.setup = None
+        # Calls: this device's row, the family's other Orb, and the one call there can be.
+        self.client_id, self.other_id, self.app_id = (str(uuid.uuid4()) for _ in range(3))
+        self.calls_enabled, self.can_take_calls = True, None
+        self.other_takes_calls, self.other_kids = True, [self.ben]
+        self.call = None
+        self.call_key = None  # the key of a call the other side started
+        self.declined = []  # (call id, reason)
 
     # -------------------------------------------------------- a parent's app
 
@@ -122,6 +129,33 @@ class FakePlatform:
     def announce(self, event):
         for stream in self.streams:
             stream.lines.put(f"event: {event}\ndata: {{}}\n\n")
+
+    # ------------------------------------------------------- the other device
+
+    def _new_call(self, caller, kind, callee, sealed):
+        self.call = {
+            "id": str(uuid.uuid4()), "status": "ringing", "caller_client_id": caller, "caller_kind": kind,
+            "callee_client_ids": [callee], "sealed_call_key": sealed,
+            "created_at": "2026-12-18T10:00:00.000Z", "answered_at": None, "ended_at": None,
+        }
+        return self.call
+
+    def ring(self, from_app=False, key=None, announce=True):
+        """Somebody calls this device: the family's other Orb, or a parent in the app."""
+        self.call_key = enc.to_base64url(uuid.uuid4().bytes * 2)
+        sealed = enc.seal(key or self.family_key, self.call_key, enc.FAMILY_KEY_ID)
+        caller, kind = (self.app_id, "app") if from_app else (self.other_id, "orb")
+        call = self._new_call(caller, kind, self.client_id, sealed)
+        if announce:
+            self.announce("call")
+        return call
+
+    def change_call(self, status):
+        """What the other side or the platform does: ``answered``, ``declined``, ``cancelled``, ``ended``, ``missed``."""
+        self.call["status"] = status
+        if status != "answered":
+            self.call["sealed_call_key"] = None
+        self.announce("call")
 
     def hang_up(self):
         streams, self.streams = self.streams, []
@@ -194,7 +228,9 @@ class FakePlatform:
             return httpx.Response(status, content=json.dumps(value))  # json=None would send nothing
 
         if name == "GET /api/authorized-clients/self":
-            return reply({"kind": "orb", "kid_ids": self.allowed})
+            return reply({"id": self.client_id, "kind": "orb", "kid_ids": self.allowed})
+        if "/api/calls" in name:
+            return self._calls(name, body, reply)
         if name == "DELETE /api/authorized-clients/self":
             self.is_removed = True
             return reply({"ok": True})
@@ -248,6 +284,46 @@ class FakePlatform:
             return reply({"provider": "xai", "token": "eph-1"})
         if name == "POST /api/device/thinking-key":
             return reply({"provider": "venice", "apiKey": "vk-short"})
+        raise AssertionError(f"no route {name}")
+
+    def _calls(self, name, body, reply):
+        call = self.call
+        is_live = call is not None and call["status"] in ("ringing", "answered")
+
+        def refuse(code):
+            return reply({"error": code.lower(), "code": code}, 409)
+
+        if name == "GET /api/calls/targets":
+            other = {"id": self.other_id, "kind": "orb", "name": "dodi-living-room", "kid_ids": self.other_kids}
+            return reply({"is_enabled": self.calls_enabled, "targets": [other] if self.other_takes_calls else []})
+        if name == "PUT /api/calls/availability":
+            self.can_take_calls = body["can_take_calls"]
+            return reply({"can_take_calls": self.can_take_calls})
+        if name == "POST /api/calls":
+            if not self.calls_enabled:
+                return refuse("NOT_ENABLED")
+            if is_live:
+                return refuse("BUSY")
+            if body["callee_client_id"] != self.other_id or not self.other_takes_calls:
+                return refuse("NOT_REACHABLE")
+            call = self._new_call(self.client_id, "orb", self.other_id, body["sealed_call_key"])
+            return reply({"call": call, "rtc": {"url": "wss://rtc.test", "token": "room-token"}}, 201)
+        if name == "GET /api/calls/current":
+            return reply(call) if is_live else httpx.Response(204)
+        if name == "POST /api/calls/<id>/accept":
+            if not is_live or call["status"] != "ringing" or call["caller_client_id"] == self.client_id:
+                return refuse("NOT_RINGING")
+            call["status"] = "answered"
+            return reply({"call": call, "rtc": {"url": "wss://rtc.test", "token": "room-token"}})
+        if name == "POST /api/calls/<id>/decline":
+            self.declined.append((call["id"], body.get("reason")))
+            if is_live:
+                call.update(status="declined", sealed_call_key=None)
+            return httpx.Response(204)
+        if name == "POST /api/calls/<id>/end":
+            if is_live:
+                call.update(status="cancelled" if call["status"] == "ringing" else "ended", sealed_call_key=None)
+            return httpx.Response(204)
         raise AssertionError(f"no route {name}")
 
     def _save_day(self, kid, body):

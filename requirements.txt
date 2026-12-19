@@ -21,6 +21,10 @@ websockets>=14.0  # dodi AI, OpenAI and Grok sessions
 cryptography>=48.0
 pynacl>=1.5.0
 
+# Calls with the family's other devices (rtc client; only src/calls/rtc.py uses it).
+# Pinned: its echo cancellation and frame encryption were tried with this version.
+livekit==1.4.0
+
 # Display (Round DSI Screen Avatar)
 pygame>=2.5.0
 

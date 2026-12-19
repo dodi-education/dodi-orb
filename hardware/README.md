@@ -76,9 +76,11 @@ hardware: the panel MCU answers over I²C, but the DSI link floods
 |---------|--------|
 | Double-tap | Toggle deaf ↔ normal (live conversation) mode |
 | Single-finger left swipe | Info screen (time, weather, CPU temperature) |
+| Single-finger right swipe | Calls page (only while "Calls" is switched on) |
 | Two-finger swipe down (on the avatar) | Alarm settings |
 | Single-finger drag | Alarm time dial |
 | Tap | Dismiss a ringing alarm |
+| Tap on Accept / Decline / Hang up | Answer, refuse or end a call |
 
 DODI is touch-only. The HAT's user button (GPIO17) is unused; it is the fallback
 input if touch ever regresses.
@@ -112,6 +114,22 @@ input if touch ever regresses.
 Never hard-code card indices (e.g. `plughw:1,0` is the unconnected Pi jack).
 Playback uses `sounddevice`'s default output, which routes to card 0, and
 capture resolves the device by name.
+
+### Calls **(not measured yet)**
+
+A call needs the microphone and the speaker at the same time, which a
+conversation with the AI never does (there the mic is muted while DODI speaks).
+`src/calls/rtc.py` therefore opens both through the rtc library's own devices at
+48 kHz mono with its echo cancellation, noise suppression and gain control: the
+microphone by name (`audio.input_device`), the speaker as the default output (or
+`audio.output_device`, by name, if set), bracketed by the same `Speaker` mute and
+`performance` governor as all other playback.
+
+None of this has run on the hardware. `scripts/call_spike.py` answers the open
+questions on a real device: does the rtc library load, is the echo gone with
+this microphone and speaker inside the plush, and how warm does the Pi get
+during a ten minute call. If the echo is not good enough, the fallback is
+hold-to-talk on the screen.
 
 ---
 
@@ -317,6 +335,7 @@ family so that bands meeting edge-to-edge overlap instead of touching.
 | pygame on Python 3.13 arm64 | Built from source; fonts are silently missing without `libsdl2-ttf-dev` → blank clock | `install.sh` installs the dev package and rebuilds pygame if `pygame.font` is missing |
 | DSI overlay v2 | Black screen | Use the v1 overlay (see [§3](#3-display-waveshare-34-dsi-round-touch-display-c)) |
 | ALSA card order | Card 1 is the unconnected Pi jack | Resolve devices by name or via the default device, never by index |
+| Mic and speaker open together (calls) | The speaker is heard by the mic: the other side hears itself | Echo cancellation of the rtc library, which is fed what the speaker plays (`src/calls/rtc.py`). **Not measured on the hardware yet** |
 
 ---
 

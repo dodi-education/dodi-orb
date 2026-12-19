@@ -22,6 +22,8 @@ from . import theme
 from .settings_screen import SettingsScreen
 from .system_settings_screen import SystemSettingsScreen
 from .info_screen import InfoScreen
+from .calls_screen import CallsScreen
+from .call_overlay import CallOverlay
 from sensors.cpu_temp import CpuTempMonitor
 from alarm.schedule import next_ring
 
@@ -31,6 +33,7 @@ logger = logging.getLogger("DODI.display")
 class DisplayMode(Enum):
     AVATAR = "avatar"
     INFO = "info"
+    CALLS = "calls"
     CLOCK = "clock"
     BLANK = "blank"
 
@@ -43,7 +46,8 @@ SWIPE_DOWN_THRESHOLD = 0.18
 SWIPE_UP_THRESHOLD = 0.18
 
 # Single-finger horizontal swipe (normalized 0..1): left opens the info screen
-# (from the avatar), right returns to the avatar (from the info screen). A tap is
+# (from the avatar), right returns to the avatar (from the info screen). The
+# calls page sits on the other side: right from the avatar, left to return. A tap is
 # anything that never moves past TAP_RADIUS, so a swipe never also fires a laugh.
 H_SWIPE_THRESHOLD = 0.22
 H_SWIPE_MAX_OFF_AXIS = 0.16
@@ -164,6 +168,10 @@ class AvatarDisplay:
         self._weather_controller = None
         # Connection to the dodi app (bound by main()); used by the settings.
         self.platform = None
+        # The call manager (bound by main()); None without calls.
+        self.calls = None
+        self._calls_screen = None
+        self._call_overlay = None
 
     @property
     def mode(self) -> DisplayMode:
@@ -307,6 +315,23 @@ class AvatarDisplay:
             self._system_settings_screen.open(section=section, sub=sub, notice=notice)
         self.open_system_settings()
 
+    @property
+    def call_active(self) -> bool:
+        """True while a call rings or runs: its overlay owns the screen and every touch."""
+        calls = self.calls
+        return calls is not None and calls.is_active and self._call_overlay is not None
+
+    def _calls_enabled(self) -> bool:
+        """The device's "Calls" switch. The calls page only exists while it is on."""
+        cfg = (self._settings or {}).get("calls") or {}
+        return self.calls is not None and bool(cfg.get("enabled", False))
+
+    def _enter_calls(self) -> None:
+        """Switch to the calls page (called from a single-finger right swipe)."""
+        if self._calls_screen is not None:
+            self._calls_screen.open()
+        self.set_mode(DisplayMode.CALLS)
+
     def _enter_info(self) -> None:
         """Switch to the info screen (called from a single-finger left swipe)."""
         if self._info_screen is not None:
@@ -368,8 +393,9 @@ class AvatarDisplay:
         Strictly one-finger: the moment a second finger lands the gesture is
         cancelled, so a two-finger settings swipe (which the other finger's motion
         would otherwise read as a big horizontal delta) can never be mistaken for
-        a left/right swipe. Left commits only in AVATAR (-> INFO); right only in
-        INFO (-> AVATAR). The gesture also records the down timestamp and whether
+        a left/right swipe. Left commits in AVATAR (-> INFO) and CALLS (-> AVATAR);
+        right in INFO (-> AVATAR) and, while calls are switched on, in AVATAR
+        (-> CALLS). The gesture also records the down timestamp and whether
         the touch moved past ``TAP_RADIUS``, so the event loop fires a laugh/
         double-tap on release *only* when the touch stayed a single-finger tap.
         """
@@ -411,6 +437,13 @@ class AvatarDisplay:
                 elif dx > 0 and current_mode == DisplayMode.INFO:
                     g["fired"] = True
                     self.set_mode(DisplayMode.AVATAR)
+                elif dx < 0 and current_mode == DisplayMode.CALLS:
+                    g["fired"] = True
+                    self.set_mode(DisplayMode.AVATAR)
+                elif (dx > 0 and current_mode == DisplayMode.AVATAR
+                      and self._calls_screen is not None and self._calls_enabled()):
+                    g["fired"] = True
+                    self._enter_calls()
         elif t == pygame.FINGERUP:
             self._h_fingers.discard(event.finger_id)
 
@@ -477,8 +510,12 @@ class AvatarDisplay:
     def _render_frame(self, screen, current_mode, settings_open, state) -> None:
         """Draw one full frame for the current mode (no flip)."""
         active_screen = self._active_screen()
-        if settings_open and active_screen is not None:
+        if self.call_active:
+            self._call_overlay.draw(screen)
+        elif settings_open and active_screen is not None:
             active_screen.draw(screen)
+        elif current_mode == DisplayMode.CALLS and self._calls_screen is not None:
+            self._calls_screen.draw(screen)
         elif current_mode == DisplayMode.AVATAR:
             screen.fill(COL_BG)
             _draw_bird_avatar(screen, state, self.deaf)
@@ -546,6 +583,14 @@ class AvatarDisplay:
             logger.warning(f"Could not init info screen: {e}")
             self._info_screen = None
 
+        # Calls page (single-finger right swipe) and the overlay of a call itself.
+        try:
+            self._calls_screen = CallsScreen(self)
+            self._call_overlay = CallOverlay(self)
+        except Exception as e:
+            logger.warning(f"Could not init the call screens: {e}")
+            self._calls_screen = self._call_overlay = None
+
         # Animation state
         state = _AnimationState()
 
@@ -584,7 +629,8 @@ class AvatarDisplay:
 
                 # Process events (touch detection)
                 settings_open = self.settings_active
-                if settings_open:
+                call_open = self.call_active
+                if settings_open or call_open:
                     # The overlay owns input now; the swipe trackers are dormant
                     # and can't keep finger bookkeeping in sync (the FINGERUPs that
                     # end a two-finger swipe land here and are swallowed). Reset so
@@ -597,6 +643,12 @@ class AvatarDisplay:
                         continue
                     if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                         self._running = False
+                        continue
+
+                    if call_open:
+                        # A call owns every touch: accept, decline, hang up.
+                        self._interaction_event.set()
+                        self._call_overlay.handle_event(event)
                         continue
 
                     if settings_open:
@@ -626,6 +678,12 @@ class AvatarDisplay:
                         # swipe back to the avatar was handled above.
                         if self._info_screen is not None:
                             self._info_screen.handle_event(event)
+                        continue
+
+                    if current_mode == DisplayMode.CALLS:
+                        # The calls page owns its taps (a row calls that device).
+                        if self._calls_screen is not None:
+                            self._calls_screen.handle_event(event)
                         continue
 
                     if event.type in (pygame.MOUSEBUTTONUP, pygame.FINGERUP):
@@ -669,9 +727,16 @@ class AvatarDisplay:
                 if adaptive:
                     # Repaint only when the visible content changed; idle the
                     # frame rate the rest of the time.
-                    if settings_open and self._active_screen() is not None:
+                    if call_open:
+                        sig = self._call_overlay.sig()   # ticks twice a second
+                        active = False
+                    elif settings_open and self._active_screen() is not None:
                         sig = None          # interactive overlay: always repaint
                         active = True
+                    elif current_mode == DisplayMode.CALLS:
+                        sig = (self._calls_screen.sig() if self._calls_screen is not None
+                               else ("calls",))
+                        active = False
                     elif current_mode == DisplayMode.AVATAR:
                         sig = ("avatar", round(state.eye_openness, 3), state.laughing,
                                round(state._laugh_shake, 1), self.deaf)
