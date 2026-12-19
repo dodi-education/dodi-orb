@@ -60,8 +60,8 @@ the microphone **off by default** for privacy.
 
 ```bash
 cd ~
-git clone https://github.com/birkeal/dodi-bot.git
-cd dodi-bot
+git clone https://github.com/dodi-education/dodi-orb.git
+cd dodi-orb
 ```
 
 ### 2. Run the Installation Script
@@ -246,7 +246,7 @@ appended to the system prompt so DODI is weather-aware.
 
 ## Connecting to the dodi app
 
-In the dodi app, open **Settings > Access > Add device**, choose dodi-bot and
+In the dodi app, open **Settings > Access > Add device**, choose Orb and
 your child. Double-tap DODI's screen and type the code the app shows (or swipe up
 with two fingers: **General > dodi app**). An API key in `.env` is not needed then:
 conversations run on your dodi AI credit. If it is used up and a key is set, DODI
@@ -356,7 +356,7 @@ shared across threads). Abbreviated schema:
 ## Project Structure
 
 ```
-dodi-bot/
+dodi-orb/
 ├── config/
 │   └── settings.json          # Single JSON config (shared across threads)
 ├── personas/                  # Personality system prompts (.txt)

@@ -6,6 +6,6 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-os.environ["DODI_DATA_DIR"] = str(Path(tempfile.gettempdir()) / "dodi-bot-tests-unused")
+os.environ["DODI_DATA_DIR"] = str(Path(tempfile.gettempdir()) / "dodi-orb-tests-unused")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))

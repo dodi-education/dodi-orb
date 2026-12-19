@@ -235,7 +235,7 @@ class PlatformClient:
                 raise PlatformError("already_paired")
             self._set(status="pairing", error=None)
         try:
-            pending = redeem(self._http, code, name=socket.gethostname()[:80] or "dodi-bot")
+            pending = redeem(self._http, code, name=socket.gethostname()[:80] or "dodi-orb")
             self._storage.update(pending=pending)
         except Exception as error:
             self._pairing_failed(error)
